@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+.env*
+.next/
+.next-test/
+out/
+dist/
+build/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.runtime/
+next-env.d.ts
+@root/
+.rootnet.json*
