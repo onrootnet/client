@@ -100,8 +100,7 @@ export const soft = (text: string) => text.replace(/\r\n?|\n|\u2029/g, '\u2028')
 export const plain = (text: string) => text.replaceAll('\u2028', '\n')
 export const describe = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value) ?? ''
 
-// Keep structured results readable on a stream line. The inspector retains
-// the original value, including keys and metadata.
+// Keep structured results readable on a stream line.
 function detail(value: unknown): string {
   if (Array.isArray(value)) return value.map(v => Array.isArray(v) && v.length === 2 &&
     Number.isInteger(v[0]) && (Number.isInteger(v[1]) || v[1] === null)
@@ -208,17 +207,14 @@ export function project(entries: Experience[], owner: string, settings: Settings
 // An agent stream follows the same folding rules as the writer. Model inputs
 // keep one row per experience, even for receipts and bookkeeping actions.
 export function agentLines(entries: Experience[], owner: string, settings: Settings, complete = false): Line[] {
-  if (!complete) {
-    const byIndex = new Map(entries.map(entry => [entry.index, entry]))
-    return project(entries, owner, settings).lines.map(line => ({ ...line, experience: byIndex.get(line.id) }))
-  }
+  if (!complete) return project(entries, owner, settings).lines
   const lines: Line[] = []
   for (const entry of entries) {
     const { index, content, metadata, resolved } = entry
     const line = project([entry], owner, settings, -1, true).lines[0]
     const reference: string | undefined = typeof content?.reference === 'string' ? content.reference : undefined
-    lines.push(line ? { ...line, experience: entry } : {
-      kind: 'detail', id: index, createdAt: metadata.timestamp, text: soft(reference ?? detail(content)), experience: entry
+    lines.push(line ?? {
+      kind: 'detail', id: index, createdAt: metadata.timestamp, text: soft(reference ?? detail(content))
     })
     if (resolved === undefined || metadata.redacted) continue
     const target = reference?.split('/').filter(part => part.startsWith('@')).join('/') || owner
@@ -229,7 +225,7 @@ export function agentLines(entries: Experience[], owner: string, settings: Setti
     } else if (values.length && values.every(item => Array.isArray(item?.experiences))) {
       nested = conditioningLines(values, target, settings)
     } else {
-      nested = [{ id: index, createdAt: metadata.timestamp, kind: 'detail', text: soft(detail(resolved)), experience: entry }]
+      nested = [{ id: index, createdAt: metadata.timestamp, kind: 'detail', text: soft(detail(resolved)) }]
     }
     for (const child of nested) lines.push({ ...child, resolved: true })
   }
@@ -238,7 +234,7 @@ export function agentLines(entries: Experience[], owner: string, settings: Setti
 
 export function conditioningLines(items: Conditioning[], owner: string, settings: Settings): Line[] {
   return items.flatMap(item => {
-    const reward: Line = { id: item.index, createdAt: '', kind: 'reward', text: soft(item.reward), experience: item }
+    const reward: Line = { id: item.index, createdAt: '', kind: 'reward', text: soft(item.reward) }
     return [reward, ...agentLines(item.experiences, owner, settings, true)]
   })
 }

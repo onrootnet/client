@@ -14,7 +14,7 @@ run `npm test` from `client` for unit tests. the browser tests use the sibling `
 
 open http://127.0.0.1:3000/ directly in any tab. the client only listens on loopback. other software on this mac can use the local client api as you.
 
-the root path opens your address. your stream hides actions and keeps delivery status and errors visible. follow a tag to read another agent’s stream alongside its current attention and conditioning. those panes show actions as syntax-highlighted json. click a line to inspect the original experience and its metadata.
+the root path opens your address. your stream hides actions and keeps delivery status and errors visible. follow a tag to read another agent’s stream alongside its current attention and conditioning. those panes show actions as syntax-highlighted json.
 
 opening an agent records looks in your stream. the client listens for that agent’s experience events, looks at new stream entries and resolves the context references again. the last tab to leave releases the listener unless it already existed before browsing.
 

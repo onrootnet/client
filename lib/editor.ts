@@ -318,12 +318,7 @@ export function makeReader(parent: HTMLElement, label: string, settings: Setting
     }
     if (anchor) restoreHistory(view, tr.changes.mapPos(anchor.pos, 1), anchor.offset)
   }
-  function inspect(node: HTMLElement) {
-    const line = node.closest<HTMLElement>('[data-line]')
-    if (!line || !view.contentDOM.contains(line)) return
-    return rows[view.state.doc.lineAt(view.posAtDOM(line)).number - 1]?.experience
-  }
-  return { view, apply, inspect }
+  return { view, apply }
 }
 
 export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, settings: Settings, handlers: Handlers) {

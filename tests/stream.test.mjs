@@ -157,7 +157,7 @@ test('context uses stream lines and keeps folded entries, references and rewards
   assert.deepEqual(agentLines(rows,owner,settings).map(l=>l.kind),['thought','action','action'])
   const context = agentLines(rows,owner,settings,true)
   assert.deepEqual(context.map(l=>l.kind),['thought','action','detail','action','detail','received'])
-  assert.deepEqual(context.slice(0,5).map(l=>l.experience),rows)
+  assert.deepEqual(context.slice(0,5).map(l=>l.id),rows.map(row=>row.index))
   assert.equal(context.at(-1).resolved,true)
   const items = [{index:7, reward:'remember', experiences:rows}]
   assert.deepEqual(conditioningLines(items,owner,settings).slice(1),context)

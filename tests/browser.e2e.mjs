@@ -466,9 +466,12 @@ test('browser writes, paginates, edits and receives live messages through a real
       assert.equal(bar.width,await pane.evaluate(el=>el.clientWidth))
       assert.equal((await pane.locator('.cm-scroller').boundingBox()).y,bar.y+bar.height)
     }
-    await bottom.locator('.thought').click()
-    await expect(page.locator('dialog[open]')).toContainText('timestamp')
-    await page.keyboard.press('Escape')
+    // Ordinary rows and inline JSON stay in place when clicked.
+    for (const row of [bottom.locator('.thought'), bottom.locator('.reward'),
+      top.locator('.resolved').first(), left.locator('.action-block').last()]) {
+      await row.click()
+      await expect(page.locator('dialog[open]')).toHaveCount(0)
+    }
     await expect(left.locator('.action-block').last()).toBeInViewport()
     await left.locator('.cm-scroller').evaluate(el=>{el.scrollTop=0})
     await expect(left).toContainText('background 0')

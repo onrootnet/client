@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef } from 'react'
 import { makeReader } from '../lib/editor'
 import { agentLines, conditioningLines } from '../lib/stream'
 import type { AgentPage, Line, Settings } from '../lib/types'
@@ -14,10 +14,9 @@ export function Address({ address }: { address: string }) {
 type Shared = {
   settings: Settings
   link: (target: string) => void
-  inspect: (value: Line['experience']) => void
 }
 
-function Pane({ title, lines, settings, link, inspect, first, older }: Shared & {
+function Pane({ title, lines, settings, link, first, older }: Shared & {
   title: string; lines: Line[]; first?: number; older?: () => Promise<void>
 }) {
   const host = useRef<HTMLDivElement>(null)
@@ -55,34 +54,19 @@ function Pane({ title, lines, settings, link, inspect, first, older }: Shared & 
 
   return <section className={'pane ' + title} aria-label={title}>
     <header className="pane-bar"><h2>{title}</h2></header>
-    <div className="editor-host" ref={host}
-      onClick={event => {
-        const node = event.target as HTMLElement
-        if (node.closest('a, button') || !window.getSelection()?.isCollapsed) return
-        const item = reader.current?.inspect(node)
-        if (item) inspect(item)
-      }} />
+    <div className="editor-host" ref={host} />
     {!lines.length && <span className="empty">no {title}</span>}
   </section>
 }
 
-export function AgentPanes({ page, settings, address, older, link }: Omit<Shared, 'inspect'> & {
+export function AgentPanes({ page, settings, address, older, link }: Shared & {
   address: string; page: AgentPage; older: () => Promise<void>
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [item, setItem] = useState<Line['experience']>()
-  const shared = { settings, link, inspect(value: Line['experience']) {
-    setItem(value)
-    dialog.current?.showModal()
-  } }
+  const shared = { settings, link }
   return <div className="agent-panes">
     <Pane {...shared} title="stream" first={page.stream[0].index} older={older}
       lines={agentLines(page.stream, address, settings)} />
     <Pane {...shared} title="attention" lines={agentLines(page.attention, address, settings, true)} />
     <Pane {...shared} title="conditioning" lines={conditioningLines(page.conditioning, address, settings)} />
-    <dialog ref={dialog} className="reference" onClose={() => setItem(undefined)}>
-      <button onClick={() => dialog.current?.close()} aria-label="close experience">×</button>
-      <pre>{JSON.stringify(item, null, 2)}</pre>
-    </dialog>
   </div>
 }

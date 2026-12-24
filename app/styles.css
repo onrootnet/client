@@ -193,5 +193,3 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 .pane .reward { font-weight: 580; }
 .pane .reward:not(:first-child) { margin-top: var(--space-section); }
 .empty { position: absolute; grid-row: 2; inset: 50% 0 auto; text-align: center; color: var(--muted); }
-.reference pre { white-space: pre-wrap; }
-

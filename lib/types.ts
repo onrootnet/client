@@ -22,7 +22,6 @@ export type Line = {
   text: string
   createdAt: string
   resolved?: boolean
-  experience?: Experience | Conditioning
   author?: string
   asset?: string
   deliveries?: Record<string, 'saved' | 'delivered' | 'failed'>
