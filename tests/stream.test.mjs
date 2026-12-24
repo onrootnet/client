@@ -154,7 +154,7 @@ test('context uses stream lines and keeps folded entries, references and rewards
     {...observation(5,'look',lineAddress(owner,4),{reference:'@π/stream[1]'}),
       resolved:[observation(1,'message','@other/stream[2]','hello')]}
   ]
-  assert.deepEqual(agentLines(rows,owner,settings).map(l=>l.kind),['thought','action','action'])
+  assert.deepEqual(agentLines(rows,owner,settings).map(l=>l.kind),['thought','action','action','detail'])
   const context = agentLines(rows,owner,settings,true)
   assert.deepEqual(context.map(l=>l.kind),['thought','action','detail','action','detail','received'])
   assert.deepEqual(context.slice(0,5).map(l=>l.id),rows.map(row=>row.index))
@@ -206,6 +206,24 @@ test('only the client owner’s stream hides actions, preserving delivery status
   assert.equal(lines[1].text,'@other — permission denied')
   assert.equal(agentLines(rows,viewer,local,true).filter(line=>line.kind==='action').length,4)
   assert.equal(agentLines(rows,viewer+'/@π',local).filter(line=>line.kind==='action').length,4)
+})
+
+test('look references are visible on agent pages regardless of ancestry', async () => {
+  const { agentLines } = await import('../lib/stream.ts')
+  const viewer = '@someone', local = { ...defaults(viewer), viewer }
+  for (const address of [viewer, viewer + '/@π', '@other', '@other/@agent']) {
+    const reference = lineAddress(address,314,325)
+    const rows = [
+      action(334,'look',{target:reference}),
+      observation(335,'look',lineAddress(address,334),{reference})
+    ]
+    const lines = agentLines(rows,address,local)
+    if (address === viewer) assert.deepEqual(lines,[])
+    else {
+      assert.deepEqual(lines.map(l=>[l.id,l.kind]),[[334,'action'],[335,'detail']])
+      assert.equal(lines[1].text,reference)
+    }
+  }
 })
 
 test('only the owner view hides index-only experience notifications', async () => {

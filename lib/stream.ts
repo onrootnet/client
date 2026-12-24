@@ -191,7 +191,9 @@ export function project(entries: Experience[], owner: string, settings: Settings
       failure = content?.failed === true
         ? (typeof content.error === 'string' && content.error.trim()) || 'reaction failed'
         : null
-    } else if (id !== 0 && !(m.function === 'look' && content?.reference)) {
+    } else if (m.function === 'look' && typeof content?.reference === 'string') {
+      if (!ownStream) lines.push(row('detail', content.reference))
+    } else if (id !== 0) {
       // The live agent page consumes these notifications directly from the stream.
       if (ownStream && m.function === 'emit' && m.source?.endsWith('/events/experience/end') &&
           Number.isSafeInteger(content?.index) && Object.keys(content).length === 1) continue
