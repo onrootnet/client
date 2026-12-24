@@ -43,10 +43,19 @@ test('browser writes, paginates, edits and receives live messages through a real
   const editable = me.thought('edit this')
   await setup.stop()
   const release = Promise.withResolvers()
+  const more = Promise.withResolvers(), commit = Promise.withResolvers()
   const failures = []
   const host = await serve(join(temp,'@root'), 0, {
     onError(error) { failures.push(error.message) },
     async *streamModel(request) {
+      if (request.attention.at(-1)?.content === 'stream test') {
+        yield { type: 'thoughtDelta', text: 'checking' }
+        await more.promise
+        yield { type: 'thoughtDelta', text: ' the logs' }
+        await commit.promise
+        yield { type: 'thoughtEnd' }
+        return
+      }
       if (request.attention.at(-1)?.content === 'simulate failure') throw Error('invalid json in model action')
       if (request.system.startsWith('i am ' + pi.address + '.')) await release.promise
     }
@@ -60,6 +69,8 @@ test('browser writes, paginates, edits and receives live messages through a real
   child.stderr.on('data',chunk=>{stderr+=chunk; process.stderr.write(chunk)})
   t.after(async () => {
     release.resolve()
+    more.resolve()
+    commit.resolve()
     await browser?.close()
     if (child.exitCode === null && !child.signalCode) {
       const done = once(child,'exit')
@@ -509,10 +520,30 @@ test('browser writes, paginates, edits and receives live messages through a real
     peer.act({function:'removeConditioning',args:{index:reward}})
     await expect(bottom).toContainText('no conditioning')
     assert.equal(targets().filter(t=>t.endsWith('/attention')).length,1)
+    // A preview appears before commit, survives a second tab opening, and
+    // advances neither the agent stream nor the viewer's look history.
+    peer.observe('stream test')
+    const next = peer.stream.length
+    await expect(left).toContainText('checking')
+    await expect(top).not.toContainText('checking')
+    const lookCount = targets().length
+    more.resolve()
+    await expect(left).toContainText('checking the logs')
+    assert.equal(targets().length, lookCount)
+    assert.equal(peer.stream.length, next)
     // Both tabs share one listener until the last tab leaves.
     const other = await browser.newPage()
     await other.goto(page.url())
-    await expect(other.locator('.pane.stream')).toBeVisible()
+    const otherStream = other.locator('.pane.stream')
+    await expect(otherStream).toContainText('checking the logs')
+    commit.resolve()
+    await expect(top).toContainText('checking the logs')
+    for (const pane of [left, otherStream]) {
+      await expect(pane.locator('.thought').filter({hasText:'checking the logs'})).toHaveCount(1)
+    }
+    assert.equal(peer.stream.length, next + 1)
+    assert.equal(peer.stream.read(next).type, 'thought')
+    assert.equal(peer.stream.read(next).content, 'checking the logs')
     assert.equal(subscriptions().length,1)
     await top.locator('.cm-scroller').evaluate(el=>{el.scrollTop=0})
     await top.getByRole('link',{name:'from '+me.address}).click()

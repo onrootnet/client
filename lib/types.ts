@@ -28,4 +28,4 @@ export type Line = {
 }
 export type ClientConfig = { address: string; settings: Settings; draft: string }
 export type Conditioning = { index: number; reward: string; experiences: Experience[] }
-export type AgentPage = { stream: Experience[]; attention: Experience[]; conditioning: Conditioning[] }
+export type AgentPage = { live?: Experience; stream: Experience[]; attention: Experience[]; conditioning: Conditioning[] }

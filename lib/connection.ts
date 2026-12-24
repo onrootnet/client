@@ -6,6 +6,8 @@ const headers = { 'x-rootnet-client': '1' }
 // A denied read or subscription cannot be fixed by reconnecting.
 class AccessError extends Error {}
 
+type ThoughtDelta = { index: number; timestamp: string; delta: string }
+
 export class Connection {
   private entries = new Map<number, Experience>()
   private lines: Line[] = []
@@ -251,6 +253,28 @@ export class Connection {
 
   private visitPage?: AgentPage
   private visitor?: (data: AgentPage) => void
+  private live?: Experience
+  private frame?: number
+
+  // Only committed rows participate in history, attention and the catch-up cursor.
+  private renderVisit() {
+    const page = this.visitPage
+    if (!page || this.controller.signal.aborted) return
+    const last = page.stream.at(-1)!.index
+    if (this.live && this.live.index <= last) this.live = undefined
+    this.visitor?.(this.live?.index === last + 1
+      ? { ...page, live: this.live } : page)
+  }
+
+  private extendThought({ index, timestamp, delta }: ThoughtDelta) {
+    if (index <= (this.visitPage?.stream.at(-1)?.index ?? -1)) return
+    const prefix = this.live?.index === index ? this.live.content : ''
+    this.live = { index, type: 'thought', content: prefix + delta, metadata: { timestamp } }
+    if (this.frame === undefined) this.frame = requestAnimationFrame(() => {
+      this.frame = undefined
+      this.renderVisit()
+    })
+  }
 
   older(address: string) {
     return this.run(async () => {
@@ -260,7 +284,7 @@ export class Connection {
       const start = Math.max(0, first - this.config.settings.pageSize)
       const { rows } = await this.lookup(lineAddress(address, start, first - 1))
       this.visitPage = { ...page, stream: rows.concat(page.stream) }
-      this.visitor?.(this.visitPage)
+      this.renderVisit()
     })
   }
 
@@ -295,7 +319,7 @@ export class Connection {
         const [a, c] = await Promise.all([this.resolve(attention), this.resolve<Conditioning>(conditioning)])
         this.visitPage = { stream, attention: a, conditioning: c }
       }
-      change(this.visitPage)
+      this.renderVisit()
     }
     return this.watch(status, {
       event: address + '/events/experience/end',
@@ -310,7 +334,7 @@ export class Connection {
     const signal = this.controller.signal
     while (!signal.aborted) {
       try {
-        const response = await fetch('/api/events', {
+        const response = await fetch(visit ? '/api/events?thoughts=1' : '/api/events', {
           headers, signal,
           ...(visit && { method: 'POST', body: JSON.stringify({ function: 'listen', args: { event: visit.event } }) })
         })
@@ -332,13 +356,19 @@ export class Connection {
             const frames = pending.split('\n\n')
             pending = frames.pop()!
             if (!frames.length) continue
-            const end = Number(frames.at(-1)!.slice(6))
+            if (visit && initial) {
+              this.cursor = Number(frames.shift()!.slice(6))
+              this.live = undefined
+              await visit.refresh(null)
+              initial = false
+            }
+            let end = this.cursor
+            for (const frame of frames) {
+              const event: number | ThoughtDelta = JSON.parse(frame.slice(6))
+              if (typeof event === 'number') end = Math.max(end, event)
+              else if (visit) this.extendThought(event)
+            }
             if (visit) {
-              if (initial) {
-                this.cursor = Number(frames[0].slice(6))
-                await visit.refresh(null)
-                initial = false
-              }
               let latest = -1
               while (this.cursor < end) {
                 const page = await this.request('stream?after=' + this.cursor)
@@ -364,6 +394,10 @@ export class Connection {
         // Reopen from the same cursor after a runtime restart.
       }
       if (signal.aborted) return
+      if (this.live) {
+        this.live = undefined
+        this.renderVisit()
+      }
       status(false)
       await new Promise(resolve => setTimeout(resolve, 1200))
     }
