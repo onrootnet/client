@@ -1,3 +1,4 @@
+import { messageCodeBlock } from './action-json';
 import type { Settings } from './types';
 import {expandedPattern, shortAddress, streamPattern, tags} from './stream';
 
@@ -56,5 +57,8 @@ export function messageBody(text: string, settings: Settings) {
     ALLOWED_ATTR: ['href', 'start'], ALLOWED_URI_REGEXP: /^(?:https?:\/\/|@[\p{L}\d_.\/-]+\/stream\[\d+(?:-\d+)?\]$)/iu,
   });
   linkify(body, settings);
+  for (const pre of body.querySelectorAll('pre')) {
+    pre.replaceWith(messageCodeBlock(pre.textContent ?? ''));
+  }
   return body;
 }

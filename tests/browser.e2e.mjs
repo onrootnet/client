@@ -573,6 +573,30 @@ test('browser writes, paginates, edits and receives live messages through a real
     })
     assert(drift < 2,'scroll drift of '+drift+'px')
     await expect(cm).not.toContainText('reply 29')
+
+    // A compact action in a saved reply should read like a stream action after refresh.
+    const sample = {function:'addConditioning',args:{experiences:[127],
+      reward:'before changing a provider integration, verify the contract against the relevant docs and exercise the real interface used in deployment. a mock that repeats my assumption is not evidence of compatibility. if i cannot verify a change that could cut off communication, pause before deploying and explain the gap.'}}
+    const snippet = '  echo "<b>@π</b> & https://example.org/' + 'x'.repeat(120) + '"'
+    peer.act({function:'message',args:{to:me.address,message:[
+      'saved `example`', '```json', JSON.stringify(sample), '```', '```sh', snippet, '```'
+    ].join('\n')},reactToResult:false})
+    await page.setViewportSize({width:480,height:900})
+    await page.reload()
+    const savedReply = cm.locator('.message-text').filter({hasText:'saved example'})
+    const fences = savedReply.locator('pre')
+    await expect(fences).toHaveCount(2)
+    for (const fence of await fences.all()) {
+      assert(await fence.evaluate(el=>el.scrollWidth <= el.clientWidth), 'code should wrap inside the message')
+      await expect(fence).toHaveClass('action-json')
+      await expect(fence.locator('code')).toHaveCSS('font-family',/Geist Mono/)
+      await expect(fence.locator('code')).toHaveCSS('font-size','13px')
+    }
+    assert.equal(await fences.first().textContent(), JSON.stringify(sample,null,2))
+    await expect(fences.first().locator('.json-key').first()).toHaveText('"function"')
+    assert.equal(await fences.last().textContent(),snippet+'\n')
+    await expect(fences.locator('b,a')).toHaveCount(0)
+    await expect(savedReply.locator('p code')).toHaveText('example')
     assert.deepEqual(errors,[])
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(-700))
