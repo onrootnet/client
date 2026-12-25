@@ -18,7 +18,7 @@ export type Experience = {
 }
 export type Line = {
   id: number
-  kind: 'thought' | 'action' | 'received' | 'detail' | 'error' | 'reward'
+  kind: 'thought' | 'action' | 'received' | 'detail' | 'error'
   text: string
   createdAt: string
   resolved?: boolean
@@ -27,5 +27,4 @@ export type Line = {
   deliveries?: Record<string, 'saved' | 'delivered' | 'failed'>
 }
 export type ClientConfig = { address: string; settings: Settings; draft: string }
-export type Conditioning = { index: number; reward: string; experiences: Experience[] }
-export type AgentPage = { live?: Experience; stream: Experience[]; attention: Experience[]; conditioning: Conditioning[] }
+export type AgentPage = { live?: Experience; stream: Experience[]; attention: Experience[] }

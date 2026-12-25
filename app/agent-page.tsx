@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { makeReader } from '../lib/editor'
-import { agentLines, conditioningLines } from '../lib/stream'
+import { agentLines } from '../lib/stream'
 import type { AgentPage, Line, Settings } from '../lib/types'
 
 export function Address({ address }: { address: string }) {
@@ -66,11 +66,9 @@ export function AgentPanes({ page, settings, address, older, link }: Shared & {
   // Reuse the committed lines while a single live thought is growing.
   const stream = useMemo(() => agentLines(page.stream, address, settings), [page.stream, address, settings])
   const attention = useMemo(() => agentLines(page.attention, address, settings, true), [page.attention, address, settings])
-  const conditioning = useMemo(() => conditioningLines(page.conditioning, address, settings), [page.conditioning, address, settings])
   return <div className="agent-panes">
     <Pane {...shared} title="stream" first={page.stream[0].index} older={older}
       lines={page.live ? stream.concat(agentLines([page.live], address, settings)) : stream} />
     <Pane {...shared} title="attention" lines={attention} />
-    <Pane {...shared} title="conditioning" lines={conditioning} />
   </div>
 }

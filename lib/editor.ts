@@ -307,7 +307,7 @@ export function makeReader(parent: HTMLElement, label: string, settings: Setting
     if (unchanged) return
     const tr = view.state.update({ changes: snapshotEdit(before, after), effects: refresh.of(), annotations: remote })
     view.update([tr])
-    if (follow && !prepend && label !== 'conditioning') {
+    if (follow && !prepend) {
       box.scrollTop = box.scrollHeight
       view.requestMeasure({
         read: () => box.scrollHeight,

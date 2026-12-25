@@ -20,9 +20,9 @@ test('browser writes, paginates, edits and receives live messages through a real
   const dir = join(temp, '@root', '@koopuluri')
   const setup = new AgentRuntime(silent)
   const me = setup.create(dir, [creation({id:'koopuluri',type:'natural',model:null})])
-  me.act({function:'create',args:[artificial('π')]})
+  me.act({function:'createSubagent',args:[artificial('π')]})
   const pi = setup.get(me.address + '/@π')
-  me.act({function:'create',args:[artificial('memory')]})
+  me.act({function:'createSubagent',args:[artificial('memory')]})
   const memory = setup.get(me.address+'/@memory')
   for (const agent of [pi, memory]) {
     agent.act({function:'grant',args:{to:me.address,permission:'message',target:agent.address}})
@@ -57,7 +57,7 @@ test('browser writes, paginates, edits and receives live messages through a real
         return
       }
       if (request.attention.at(-1)?.content === 'simulate failure') throw Error('invalid json in model action')
-      if (request.system.startsWith('i am ' + pi.address + '.')) await release.promise
+      if (request.attention[0]?.content?.id === 'π') await release.promise
     }
   })
   const owner = host.agents.find(a => a.address === me.address)
@@ -171,7 +171,8 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(page.locator('[data-receipt="delivered"]')).toHaveCount(1)
     await expect(cm.locator('.bubble-block.user,.sent')).toHaveCount(0)
     await expect(cm.locator('.thought').filter({hasText:'ask @π hello'})).toHaveCount(1)
-    const received = peer.stream.read(peer.stream.length-1)
+    const latestMessage = agent => agent.resolve([[0,null]]).findLast(row => row.metadata.function === 'message' && row.metadata.to)
+    const received = latestMessage(peer)
     assert.equal(received.content,'ask @π hello')
     assert.equal(received.metadata.to,pi.address)
     await page.locator('.cm-scroller').evaluate(el=>{el.scrollTop=0})
@@ -272,8 +273,8 @@ test('browser writes, paginates, edits and receives live messages through a real
     assert.deepEqual(recorded().filter(e=>e.type==='thought').map(e=>e.content),[shared])
     assert.deepEqual(actions().map(e=>e.content.args.to),[memory.address,'@missing',pi.address])
     assert(actions().every(e=>e.content.args.message===shared))
-    assert.equal(second.stream.read(second.stream.length-1).content,shared)
-    assert.equal(peer.stream.read(peer.stream.length-1).content,shared)
+    assert.equal(latestMessage(second).content,shared)
+    assert.equal(latestMessage(peer).content,shared)
     await expect(page.locator('.notice')).toHaveCount(0)
     await page.reload({waitUntil:'domcontentloaded'})
     await expect(cm.locator('.draft')).toBeInViewport()
@@ -332,7 +333,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     const index = owner.stream.length
     await page.keyboard.press('Enter')
     const expanded = 'see ^30 ('+range(intervening+4,index)+') @π'
-    await expect.poll(()=>peer.stream.read(peer.stream.length-1).content).toBe(expanded)
+    await expect.poll(()=>latestMessage(peer).content).toBe(expanded)
     assert.equal(owner.stream.read(index).content,expanded)
     const saved = cm.locator('[data-line="'+index+'"]')
     await expect(saved).toHaveText('see ^30 @π')
@@ -347,10 +348,10 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(preview).toHaveText('^')
     await expect(preview).toHaveAttribute('title',range(index,owner.stream.length))
     await page.keyboard.press('Enter')
-    await expect.poll(()=>peer.stream.read(peer.stream.length-1).content).toMatch(/^@π \^ \(@koopuluri\/stream\[/)
+    await expect.poll(()=>latestMessage(peer).content).toMatch(/^@π \^ \(@koopuluri\/stream\[/)
     const arrival = start + recorded().findIndex(e=>e.content==='arrived during send')
     const corrected = '@π ^ ('+range(arrival,arrival+1)+')'
-    assert.equal(peer.stream.read(peer.stream.length-1).content,corrected)
+    assert.equal(latestMessage(peer).content,corrected)
     assert.equal(owner.stream.read(arrival+1).content,corrected)
     const bare = cm.locator('[data-line="'+(arrival+1)+'"]')
     await expect(bare).toHaveText('@π ^')
@@ -440,7 +441,6 @@ test('browser writes, paginates, edits and receives live messages through a real
     // Browse with real looks and a page-scoped listener. Only the viewer writes.
     await page.getByRole('button',{name:'dismiss'}).click()
     const remembered = peer.thought('a remembered experience')
-    const reward = peer.act({function:'addConditioning', args:{experiences:[remembered],reward:'keep this in mind'}})
     for (let i=0;i<25;i++) peer.thought('background ' + i)
     peer.act({function:'updateAttention',args:[[peer.stream.length,null]]})
     peer.act({function:'look',args:{target:pi.address+'/stream['+remembered+']'},reactToResult:false})
@@ -455,20 +455,18 @@ test('browser writes, paginates, edits and receives live messages through a real
     const home = page.locator('.address').getByRole('link',{name:me.address,exact:true})
     await expect(home).toHaveAttribute('href','/'+me.address)
     assert.equal(decodeURI(new URL(page.url()).pathname),'/'+pi.address)
-    await expect(page.locator('.pane .editor-host .cm-editor')).toHaveCount(3)
+    await expect(page.locator('.pane .editor-host .cm-editor')).toHaveCount(2)
     await expect(page.locator('[contenteditable=true], .draft')).toHaveCount(0)
-    const left = page.locator('.pane.stream'), top = page.locator('.pane.attention'), bottom = page.locator('.pane.conditioning')
+    const left = page.locator('.pane.stream'), top = page.locator('.pane.attention')
     const resultLink = left.locator('.detail[data-line="' + (unchanged - 1) + '"] .line-link')
     await expect(resultLink).toHaveAttribute('href', pi.address+'/stream['+remembered+']')
     await resultLink.click()
     await expect(page.locator('dialog.reference[open]')).toContainText('a remembered experience')
     await page.getByRole('button',{name:'close reference'}).click()
     await expect(top.locator('.resolved')).toContainText('a remembered experience')
-    await expect(bottom).toContainText('keep this in mind')
-    await expect(bottom).toContainText('a remembered experience')
     await expect(left).toContainText('background 24')
     await expect(left).not.toContainText('background 0')
-    for (const pane of [left,top,bottom]) {
+    for (const pane of [left,top]) {
       const area = await pane.boundingBox(), bar = await pane.locator('.pane-bar').boundingBox()
       await expect(pane.locator('h2')).toHaveCSS('font-size','15px')
       await expect(pane.locator('h2')).toHaveCSS('font-weight','440')
@@ -483,8 +481,7 @@ test('browser writes, paginates, edits and receives live messages through a real
       assert.equal((await pane.locator('.cm-scroller').boundingBox()).y,bar.y+bar.height)
     }
     // Ordinary rows and inline JSON stay in place when clicked.
-    for (const row of [bottom.locator('.thought'), bottom.locator('.reward'),
-      top.locator('.resolved').first(), left.locator('.action-block').last()]) {
+    for (const row of [top.locator('.resolved').first(), left.locator('.action-block').last()]) {
       await row.click()
       await expect(page.locator('dialog[open]')).toHaveCount(0)
     }
@@ -496,11 +493,10 @@ test('browser writes, paginates, edits and receives live messages through a real
     const sub = subscriptions()[0].index
     const visited = () => Array.from({length:owner.stream.length-sub},(_,i)=>owner.stream.read(sub+i))
     const targets = () => visited().filter(e=>e.content?.function==='look').map(e=>e.content.args.target)
-    assert.deepEqual(targets().slice(0,3),['/stream[-24:]','/attention','/conditioning'].map(s=>pi.address+s))
+    assert.deepEqual(targets().slice(0,2),['/stream[-24:]','/attention'].map(s=>pi.address+s))
     await left.locator('.cm-scroller').evaluate(el=>{el.scrollTop=el.scrollHeight})
     owner.act({function:'message',args:{to:pi.address,message:'hello **there** @π'},reactToResult:false})
-    const conditionedMessage = peer.act({function:'addConditioning',args:{experiences:[peer.stream.length-1],reward:'respond clearly'}})
-    for (const pane of [left,top,bottom]) {
+    for (const pane of [left,top]) {
       await expect(pane.locator('.bubble-block .message-author').last()).toHaveText(me.address)
       await expect(pane.locator('.bubble-block .message-author').last()).toHaveAttribute('href','/'+me.address)
       await expect(pane.locator('.bubble-block .message-text strong').last()).toHaveText('there')
@@ -510,26 +506,22 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(block).toHaveCSS('font-size','13px')
     await expect(block).toHaveCSS('font-family',/Geist Mono/)
     await expect(block.locator('.json-key').first()).toHaveText('"function"')
-    assert.deepEqual(JSON.parse(await block.textContent()),peer.stream.read(conditionedMessage).content)
+    assert.deepEqual(JSON.parse(await block.textContent()),{function:'react',args:{}})
     await expect(top.locator('.message-author').last()).toHaveCSS('font-size','15px')
-    await expect(bottom.locator('.message-text').last()).toHaveCSS('font-size','15px')
     await expect(top.locator('.bubble-block .block-frame').last()).toHaveCSS('padding','16px')
-    peer.act({function:'removeConditioning',args:{index:conditionedMessage}})
     peer.thought('new thought')
     await expect(left).toContainText('new thought')
     await expect(top).toContainText('new thought')
     peer.act({function:'editExperience',args:{index:remembered,content:'edited memory'}})
-    for (const pane of [left,top,bottom]) await expect(pane).toContainText('edited memory')
-    peer.act({function:'redactExperience',args:{index:remembered}})
-    for (const pane of [left,top,bottom]) await expect(pane).not.toContainText('edited memory')
-    peer.act({function:'removeConditioning',args:{index:reward}})
-    await expect(bottom).toContainText('no conditioning')
+    for (const pane of [left,top]) await expect(pane.locator('.thought').filter({hasText:'edited memory'})).toHaveCount(1)
+    peer.act({function:'editExperience',args:{index:remembered,content:''}})
+    for (const pane of [left,top]) await expect(pane.locator('.thought').filter({hasText:'edited memory'})).toHaveCount(0)
     assert.equal(targets().filter(t=>t.endsWith('/attention')).length,1)
     // A preview appears before commit, survives a second tab opening, and
     // advances neither the agent stream nor the viewer's look history.
     peer.observe('stream test')
-    const next = peer.stream.length
     await expect(left).toContainText('checking')
+    const next = peer.stream.length
     await expect(top).not.toContainText('checking')
     const lookCount = targets().length
     more.resolve()
@@ -546,7 +538,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     for (const pane of [left, otherStream]) {
       await expect(pane.locator('.thought').filter({hasText:'checking the logs'})).toHaveCount(1)
     }
-    assert.equal(peer.stream.length, next + 1)
+    assert.equal(peer.stream.length, next + 2)
     assert.equal(peer.stream.read(next).type, 'thought')
     assert.equal(peer.stream.read(next).content, 'checking the logs')
     assert.equal(subscriptions().length,1)
@@ -611,8 +603,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(cm).not.toContainText('reply 29')
 
     // A compact action in a saved reply should read like a stream action after refresh.
-    const sample = {function:'addConditioning',args:{experiences:[127],
-      reward:'before changing a provider integration, verify the contract against the relevant docs and exercise the real interface used in deployment. a mock that repeats my assumption is not evidence of compatibility. if i cannot verify a change that could cut off communication, pause before deploying and explain the gap.'}}
+    const sample = {function:'message', args:{to:pi.address,message:'long line '.repeat(40)}}
     const snippet = '  echo "<b>@π</b> & https://example.org/' + 'x'.repeat(120) + '"'
     peer.act({function:'message',args:{to:me.address,message:[
       'saved `example`', '```json', JSON.stringify(sample), '```', '```sh', snippet, '```'

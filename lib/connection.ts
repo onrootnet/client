@@ -1,4 +1,4 @@
-import type { AgentPage, Conditioning, ClientConfig, Experience, Line } from './types'
+import type { AgentPage, ClientConfig, Experience, Line } from './types'
 import { draftRanges, expandRanges, lineAddress, project } from './stream'
 
 const headers = { 'x-rootnet-client': '1' }
@@ -87,31 +87,51 @@ export class Connection {
     this.config = await this.request('config')
     const { address, settings } = this.config
     const page = viewing === address ? await this.lookup(address + '/stream[-' + settings.pageSize + ':]') : null
-    const session = await this.session()
+    await this.session()
     if (!page) return this.config
     for (const entry of page.rows) this.entries.set(entry.index, entry)
     this.first = page.rows[0].index
-    // Recover a badge or activity change outside the opening window by its
-    // exact index. This leaves the pagination boundary and read history intact.
-    const { latestEvents, completedCalls } = session
-    const { inbox, activity } = settings
-    if (inbox) this.completed = completedCalls[inbox.tool] ?? -1
-    const status = [
-      inbox && latestEvents[inbox.event],
-      activity && Math.max(latestEvents[activity + '/events/react/start'] ?? -1,
-                           latestEvents[activity + '/events/react/end'] ?? -1)
-    ]
-    for (const index of status) {
-      if (typeof index === 'number' && index >= 0 && index < this.first) {
-        this.entries.set(index, await this.request('resolve?index=' + index))
-      }
-    }
+    await this.restoreIndicators(page.rows)
     this.cursor = page.index - 1
     await this.catchUp()
     // Browsing other agents can fill a whole page with hidden look records.
     // Find the latest visible row before the editor positions its draft.
     while (!this.lines.length && this.hasPrevious) await this.loadPrevious()
     return this.config
+  }
+
+  // Search older pages only for indicators that predate the visible window.
+  private async restoreIndicators(rows: Experience[]) {
+    const { settings: { inbox, activity }, address } = this.config
+    let needActivity = !!activity, needInbox = !!inbox
+    const successes = new Set<string>()
+    for (;;) {
+      for (const row of rows.slice().reverse()) {
+        const { metadata: m, content, index, type } = row
+        if (m.failed || m.rejected || m.redacted) continue
+        if (type === 'observation' && m.function === 'emit') {
+          if (needActivity && (m.source === activity + '/events/react/start' ||
+              m.source === activity + '/events/react/end')) {
+            this.entries.set(index, row)
+            needActivity = false
+          }
+          if (needInbox && m.source === inbox?.event) {
+            this.entries.set(index, row)
+            needInbox = false
+          }
+        }
+        if (needInbox && m.function === 'call' && m.source) successes.add(m.source)
+        if (needInbox && type === 'action' && content.function === 'call' &&
+            content.args.tool === inbox?.tool && successes.has(lineAddress(address, index))) {
+          this.completed = index
+          needInbox = false
+        }
+      }
+      const end = rows[0]?.index
+      if (!end || (!needActivity && !needInbox)) return
+      const page = await this.request('stream?after=' + Math.max(-1, end - 101))
+      rows = page.entries.filter((row: Experience) => row.index < end)
+    }
   }
 
   previous() {
@@ -165,16 +185,8 @@ export class Connection {
         this.entries.set(entry.index, entry)
         if (entry.type !== 'action' || entry.metadata.rejected) continue
         const { function: fn, args } = entry.content
-        if (fn === 'create') created = true
-        if (fn === 'editExperience' || fn === 'redactExperience') {
-          if (this.entries.has(args.index)) changed.add(args.index)
-          if (fn === 'redactExperience') {
-            for (const previous of this.entries.values()) {
-              if (previous.type === 'action' && previous.content.function === 'editExperience' &&
-                  previous.content.args.index === args.index) changed.add(previous.index)
-            }
-          }
-        }
+        if (fn === 'createSubagent') created = true
+        if (fn === 'editExperience' && this.entries.has(args.index)) changed.add(args.index)
       }
       last = page.last
       if (last >= page.end) break
@@ -290,7 +302,7 @@ export class Connection {
 
   visit(address: string, change: (data: AgentPage) => void, status: (online: boolean) => void) {
     this.visitor = change
-    let attention: number | undefined, conditioning: number | undefined
+    let attention: number | undefined
     const refresh = async (last: number | null) => {
       let stream = this.visitPage?.stream ?? []
       const next = (stream.at(-1)?.index ?? -1) + 1
@@ -302,22 +314,17 @@ export class Connection {
         const { rows } = await this.lookup(lineAddress(address, next, last))
         stream = stream.concat(rows)
         if (rows.some(row => row.type === 'action' && !row.metadata.rejected &&
-            ['editExperience', 'redactExperience'].includes(row.content.function))) {
-          // A redaction also rewrites earlier edit records.
+            row.content.function === 'editExperience')) {
           stream = (await this.lookup(lineAddress(address, stream[0].index, last))).rows
         }
       } else return
 
-      // Keep the original look observations. Resolving them again is passive.
-      if (attention === undefined || conditioning === undefined) {
+      if (attention === undefined) {
         const a = await this.lookup(address + '/attention')
-        const c = await this.lookup<Conditioning>(address + '/conditioning')
         attention = a.index
-        conditioning = c.index
-        this.visitPage = { stream, attention: a.rows, conditioning: c.rows }
+        this.visitPage = { stream, attention: a.rows }
       } else {
-        const [a, c] = await Promise.all([this.resolve(attention), this.resolve<Conditioning>(conditioning)])
-        this.visitPage = { stream, attention: a, conditioning: c }
+        this.visitPage = { stream, attention: await this.resolve(attention) }
       }
       this.renderVisit()
     }

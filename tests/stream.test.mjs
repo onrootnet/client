@@ -143,8 +143,8 @@ test('a missing or stale runtime fails before writing local state', async t => {
   await assert.rejects(connect(dir),/stale/)
 })
 
-test('context uses stream lines and keeps folded entries, references and rewards', async () => {
-  const { agentLines, conditioningLines } = await import('../lib/stream.ts')
+test('context uses stream lines and keeps folded entries and references', async () => {
+  const { agentLines } = await import('../lib/stream.ts')
   const text = 'ask @π'
   const rows = [
     {index:1,type:'thought',content:text,metadata:{}},
@@ -159,8 +159,7 @@ test('context uses stream lines and keeps folded entries, references and rewards
   assert.deepEqual(context.map(l=>l.kind),['thought','action','detail','action','detail','received'])
   assert.deepEqual(context.slice(0,5).map(l=>l.id),rows.map(row=>row.index))
   assert.equal(context.at(-1).resolved,true)
-  const items = [{index:7, reward:'remember', experiences:rows}]
-  assert.deepEqual(conditioningLines(items,owner,settings).slice(1),context)
+
 })
 
 test('incoming messages prefer the source address and expand imported sender aliases', () => {

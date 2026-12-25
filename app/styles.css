@@ -173,21 +173,18 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 }
 .agent-panes {
   --divider: .5px solid rgb(0 0 0 / 5%);
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr);
   border-top: var(--divider);
 }
 .pane {
   display: grid; grid-template-rows: auto minmax(0, 1fr);
   min-width: 0; min-height: 0; position: relative; overflow: hidden;
 }
-.pane.stream { grid-row: span 2; border-right: var(--divider); }
-.pane.attention { border-bottom: var(--divider); }
+.pane.stream { border-right: var(--divider); }
 .pane-bar { border-bottom: var(--divider); text-align: center; padding: 12px 0; background: rgb(17 17 17 / 1.5%); color: #111; }
 .pane-bar h2 { margin: 0; font-weight: 440; }
 .pane .editor-host > .cm-editor > .cm-scroller > .cm-content { padding-top: 48px; }
 .pane .cm-scroller { overscroll-behavior: contain; }
 .pane .resolved { border-left: 1px solid var(--line); }
 .pane .editor-host > .cm-editor > .cm-scroller > .cm-content > .resolved { padding-left: 14px; }
-.pane .reward { font-weight: 580; }
-.pane .reward:not(:first-child) { margin-top: var(--space-section); }
 .empty { position: absolute; grid-row: 2; inset: 50% 0 auto; text-align: center; color: var(--muted); }

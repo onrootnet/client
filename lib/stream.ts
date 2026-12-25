@@ -1,4 +1,4 @@
-import type { Conditioning, Experience, Line, Settings } from './types'
+import type { Experience, Line, Settings } from './types'
 import { assetName, validName } from './assets.mjs'
 
 const address = /@[\p{L}\p{N}_-]+(?:\/@[\p{L}\p{N}_-]+)*/u
@@ -224,19 +224,10 @@ export function agentLines(entries: Experience[], owner: string, settings: Setti
     let nested: Line[]
     if (values.length && values.every(item => item?.metadata && item?.type)) {
       nested = agentLines(values, target, settings, true)
-    } else if (values.length && values.every(item => Array.isArray(item?.experiences))) {
-      nested = conditioningLines(values, target, settings)
     } else {
       nested = [{ id: index, createdAt: metadata.timestamp, kind: 'detail', text: soft(detail(resolved)) }]
     }
     for (const child of nested) lines.push({ ...child, resolved: true })
   }
   return lines
-}
-
-export function conditioningLines(items: Conditioning[], owner: string, settings: Settings): Line[] {
-  return items.flatMap(item => {
-    const reward: Line = { id: item.index, createdAt: '', kind: 'reward', text: soft(item.reward) }
-    return [reward, ...agentLines(item.experiences, owner, settings, true)]
-  })
 }
