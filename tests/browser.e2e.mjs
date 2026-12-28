@@ -196,14 +196,14 @@ test('browser writes, paginates, edits and receives live messages through a real
       await expect(target).toBeInViewport()
     }
     const box = page.locator('.cm-scroller')
-    // Keep scrolling while look is in flight. The first day's divider moves
+    // Keep scrolling while the history read is in flight. The first day's divider moves
     // to the earlier entries, but the text on screen should stay in place.
     const resume = Promise.withResolvers()
-    await page.route('**/api/resolve?*', async route => {
+    await page.route('**/api/read?*', async route => {
       await resume.promise
       await route.continue()
     }, {times:1})
-    const pending = page.waitForRequest('**/api/resolve?*',{timeout:5000})
+    const pending = page.waitForRequest('**/api/read?*',{timeout:5000})
     await box.evaluate(el=>{el.scrollTop=100})
     await pending
     const anchor = await box.evaluate(async el=>{
@@ -360,7 +360,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     const reply = cm.locator('.bubble-block.assistant').filter({hasText:'reply ^'})
     await expect(reply.locator('.message-text')).toHaveText('@π: reply ^')
     await expect(reply.locator('.message-text a:not(.message-author)')).toHaveAttribute('title',range(arrival,arrival+1))
-    const lookup = page.waitForRequest(req=>req.url().endsWith('/api/action') && req.postDataJSON().args.target===range(arrival,arrival+1),{timeout:5000})
+    const lookup = page.waitForRequest(req=>new URL(req.url()).searchParams.get('target')===range(arrival,arrival+1),{timeout:5000})
     await bare.locator('a.line-link').click()
     await lookup
     await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString())).toContain('arrived during send')
@@ -438,7 +438,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     assert.equal(owner.stream.length,refused)
     assert(!existsSync(join(dir,'stream/assets/cancelled.txt')))
     await page.unroute('**/api/thought')
-    // Browse with real looks and a page-scoped listener. Only the viewer writes.
+    // Browse with a page-scoped listener, without recording looks.
     await page.getByRole('button',{name:'dismiss'}).click()
     const remembered = peer.thought('a remembered experience')
     for (let i=0;i<25;i++) peer.thought('background ' + i)
@@ -492,8 +492,8 @@ test('browser writes, paginates, edits and receives live messages through a real
     assert.equal(subscriptions().length,1)
     const sub = subscriptions()[0].index
     const visited = () => Array.from({length:owner.stream.length-sub},(_,i)=>owner.stream.read(sub+i))
-    const targets = () => visited().filter(e=>e.content?.function==='look').map(e=>e.content.args.target)
-    assert.deepEqual(targets().slice(0,2),['/stream[-24:]','/attention'].map(s=>pi.address+s))
+    const assertNoLooks = () => assert(!owner.resolve([[0,null]]).some(e=>e.type==='action' && e.content.function==='look'))
+    assertNoLooks()
     await left.locator('.cm-scroller').evaluate(el=>{el.scrollTop=el.scrollHeight})
     owner.act({function:'message',args:{to:pi.address,message:'hello **there** @π'},reactToResult:false})
     for (const pane of [left,top]) {
@@ -516,17 +516,16 @@ test('browser writes, paginates, edits and receives live messages through a real
     for (const pane of [left,top]) await expect(pane.locator('.thought').filter({hasText:'edited memory'})).toHaveCount(1)
     peer.act({function:'editExperience',args:{index:remembered,content:''}})
     for (const pane of [left,top]) await expect(pane.locator('.thought').filter({hasText:'edited memory'})).toHaveCount(0)
-    assert.equal(targets().filter(t=>t.endsWith('/attention')).length,1)
+    assertNoLooks()
     // A preview appears before commit, survives a second tab opening, and
     // advances neither the agent stream nor the viewer's look history.
     peer.observe('stream test')
     await expect(left).toContainText('checking')
     const next = peer.stream.length
     await expect(top).not.toContainText('checking')
-    const lookCount = targets().length
     more.resolve()
     await expect(left).toContainText('checking the logs')
-    assert.equal(targets().length, lookCount)
+    assertNoLooks()
     assert.equal(peer.stream.length, next)
     // Both tabs share one listener until the last tab leaves.
     const other = await browser.newPage()
@@ -564,6 +563,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(cm).toBeVisible()
     assert.equal(subscriptions()[0].index,manual)
     owner.act({function:'unlisten',args:{index:manual}})
+    assertNoLooks()
     // Mixed short thoughts and tall replies exercise both virtualization
     // and history loads. A page of hidden looks must not open a blank editor.
     for (let i=0;i<30;i++) {

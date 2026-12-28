@@ -421,7 +421,6 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
 
   // Map both the selection and the reading position by permanent stream index.
   function apply(next: Line[], prepend: boolean) {
-    // A history read also arrives on the live feed as a look and its result.
     if (rows.length === next.length && rows.every((row, i) => sameLine(row, next[i]))) {
       // Hidden entries move the endpoint even when no visible row changes.
       const { doc } = view.state

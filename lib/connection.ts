@@ -35,6 +35,7 @@ export class Connection {
       ...(path === 'draft' ? { keepalive: true } : { signal: this.controller.signal })
     })
     const result = await res.json()
+    if (!res.ok && path.startsWith('read?') && res.status < 500) throw new AccessError(result.error)
     if (!res.ok) throw Error(result.error)
     return result
   }
@@ -60,18 +61,8 @@ export class Connection {
     this.change(data, prepend)
   }
 
-  private async lookup<T = Experience>(target: string) {
-    const { index } = await this.request('action', JSON.stringify({ function: 'look', args: { target } }))
-    return { index, rows: await this.resolve<T>(index) }
-  }
-
-  private async resolve<T = Experience>(index: number): Promise<T[]> {
-    // A look always appends its observation synchronously, before any queued events.
-    const obs = await this.request('resolve?index=' + (index + 1))
-    if (obs.metadata.source !== lineAddress(this.config.address, index) || !Array.isArray(obs.resolved)) {
-      throw new AccessError(obs.content?.error || obs.resolved?.error || 'reference unavailable')
-    }
-    return obs.resolved
+  private read(target: string): Promise<Experience[]> {
+    return this.request('read?' + new URLSearchParams({ target }))
   }
 
   private async session() {
@@ -86,15 +77,14 @@ export class Connection {
   async open(viewing: string) {
     this.config = await this.request('config')
     const { address, settings } = this.config
-    const page = viewing === address ? await this.lookup(address + '/stream[-' + settings.pageSize + ':]') : null
-    await this.session()
-    if (!page) return this.config
-    for (const entry of page.rows) this.entries.set(entry.index, entry)
-    this.first = page.rows[0].index
-    await this.restoreIndicators(page.rows)
-    this.cursor = page.index - 1
-    await this.catchUp()
-    // Browsing other agents can fill a whole page with hidden look records.
+    const { end } = await this.session()
+    if (viewing !== address) return this.config
+    this.first = Math.max(0, end + 1 - settings.pageSize)
+    const rows = await this.read(lineAddress(address, this.first, end))
+    for (const entry of rows) this.entries.set(entry.index, entry)
+    await this.restoreIndicators(rows)
+    this.cursor = end
+    this.render()
     // Find the latest visible row before the editor positions its draft.
     while (!this.lines.length && this.hasPrevious) await this.loadPrevious()
     return this.config
@@ -142,11 +132,10 @@ export class Connection {
     if (!this.first) return
     const { settings, address } = this.config
     const start = Math.max(0, this.first - settings.pageSize)
-    const { rows } = await this.lookup(lineAddress(address, start, this.first - 1))
+    const rows = await this.read(lineAddress(address, start, this.first - 1))
     for (const entry of rows) this.entries.set(entry.index, entry)
     this.first = start
-    // The look and its observation also advance the draft's stream index.
-    await this.catchUp(true)
+    this.render(true)
   }
 
   ranges(text: string, index = this.cursor + 1) {
@@ -171,10 +160,10 @@ export class Connection {
   }
 
   reference(target: string) {
-    return this.run(async () => (await this.lookup(target)).rows)
+    return this.run(() => this.read(target))
   }
 
-  private async catchUp(prepend = false) {
+  private async catchUp() {
     const changed = new Set<number>()
     let created = false
     let last = this.cursor
@@ -197,7 +186,7 @@ export class Connection {
       this.entries.set(index, entry)
     }
     this.cursor = last
-    this.render(prepend)
+    this.render()
   }
 
   submit(text: string, recipients: string[]) {
@@ -294,7 +283,7 @@ export class Connection {
       const first = page?.stream[0]?.index
       if (!page || !first) return
       const start = Math.max(0, first - this.config.settings.pageSize)
-      const { rows } = await this.lookup(lineAddress(address, start, first - 1))
+      const rows = await this.read(lineAddress(address, start, first - 1))
       this.visitPage = { ...page, stream: rows.concat(page.stream) }
       this.renderVisit()
     })
@@ -302,30 +291,23 @@ export class Connection {
 
   visit(address: string, change: (data: AgentPage) => void, status: (online: boolean) => void) {
     this.visitor = change
-    let attention: number | undefined
     const refresh = async (last: number | null) => {
       let stream = this.visitPage?.stream ?? []
       const next = (stream.at(-1)?.index ?? -1) + 1
       if (last === null) {
         // Subscribe before taking the snapshot so appends during opening are queued.
         const size = Math.max(stream.length, this.config.settings.pageSize)
-        stream = (await this.lookup(address + '/stream[-' + size + ':]')).rows
+        stream = await this.read(address + '/stream[-' + size + ':]')
       } else if (last >= next) {
-        const { rows } = await this.lookup(lineAddress(address, next, last))
+        const rows = await this.read(lineAddress(address, next, last))
         stream = stream.concat(rows)
         if (rows.some(row => row.type === 'action' && !row.metadata.rejected &&
             row.content.function === 'editExperience')) {
-          stream = (await this.lookup(lineAddress(address, stream[0].index, last))).rows
+          stream = await this.read(lineAddress(address, stream[0].index, last))
         }
       } else return
 
-      if (attention === undefined) {
-        const a = await this.lookup(address + '/attention')
-        attention = a.index
-        this.visitPage = { stream, attention: a.rows }
-      } else {
-        this.visitPage = { stream, attention: await this.resolve(attention) }
-      }
+      this.visitPage = { stream, attention: await this.read(address + '/attention') }
       this.renderVisit()
     }
     return this.watch(status, {
@@ -348,7 +330,7 @@ export class Connection {
         if (response.status >= 400 && response.status < 500) {
           const { error } = await response.json()
           // Look and listen are independent. A denied subscription may still
-          // permit a single snapshot, including the ordinary look actions.
+          // permit a single snapshot.
           if (visit && response.status === 403) await visit.refresh(null)
           throw new AccessError(error || 'unable to subscribe')
         }
