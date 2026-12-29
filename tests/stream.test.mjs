@@ -37,7 +37,7 @@ test('ordinary text, emails, links, escaped tags and stream references stay priv
   }
 })
 
-test('delivery actions remain visible and mark their thought through edits and interleaved observations', () => {
+test('delivery actions remain visible and mark their thought through historical edits and interleaved observations', () => {
   const text = 'ask @π and @memory'
   const thought = {index:1,type:'thought',content:text,metadata:{}}
   const send = (i,name)=>action(i,'message',{to:owner+'/@'+name,message:text})
@@ -51,6 +51,7 @@ test('delivery actions remain visible and mark their thought through edits and i
   assert.equal(lines[4].text,'@koopuluri/@memory — permission denied')
   thought.content='new text'
   rows.push(action(7,'editExperience',{index:1,content:thought.content}))
+  assert.deepEqual(render(rows).lines[0].deliveries,lines[0].deliveries)
   assert.deepEqual(render(rows).lines.filter(x=>x.kind!=='action').map(x=>x.text),['new text','answer',lines[4].text])
   assert.deepEqual(render(rows).lines.filter(x=>x.kind==='action').map(x=>JSON.parse(plain(x.text))),
     rows.filter(x=>x.type==='action').map(x=>x.content))

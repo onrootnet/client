@@ -15,7 +15,7 @@ const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const silent = { async *streamModel() {} }
 const artificial = id => creation({ id, type: 'artificial', model: { provider: 'test', name: 'silent' } })
 
-test('browser writes, paginates, edits and receives live messages through a real rootnet host', {timeout: 90000}, async t => {
+test('browser writes, paginates, protects history and receives live messages through a real rootnet host', {timeout: 90000}, async t => {
   const temp = mkdtempSync(join(tmpdir(), 'stream-e2e-'))
   const dir = join(temp, '@root', '@koopuluri')
   const setup = new AgentRuntime(silent)
@@ -40,7 +40,7 @@ test('browser writes, paginates, edits and receives live messages through a real
   }
   await setup.idle()
   for (let i=0;i<56;i++) me.thought('thought ' + i)
-  const editable = me.thought('edit this')
+  const savedIndex = me.thought('saved thought')
   await setup.stop()
   const release = Promise.withResolvers()
   const more = Promise.withResolvers(), commit = Promise.withResolvers()
@@ -105,7 +105,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(cm).toBeVisible({timeout:20000})
     await expect(page.locator('.address')).toHaveText(me.address)
     assert.equal(new URL(page.url()).pathname, '/' + me.address)
-    await expect(cm).toContainText('edit this')
+    await expect(cm).toContainText('saved thought')
     await expect(cm.locator('.thought').filter({hasText:/^thought 3$/})).toHaveCount(0)
     peer.observe('start')
     await expect(page.locator('.pi-feed')).toHaveAttribute('data-state','active')
@@ -118,6 +118,16 @@ test('browser writes, paginates, edits and receives live messages through a real
     await page.keyboard.insertText('a draft')
     await expect(draft).toHaveText('a draft')
     await expect.poll(()=>{ try{return JSON.parse(readFileSync(join(dir,'.client/drafts.json'))).draft}catch{return null} }).toBe('a draft')
+    // Undo must not change a newly arrived row that shares the draft's prefix.
+    const matching = owner.thought('a draft copy')
+    const copy = cm.locator('[data-line="'+matching+'"]')
+    await expect(copy).toHaveText('a draft copy')
+    await page.keyboard.press('Meta+z')
+    await expect(draft).toHaveText('')
+    await expect(copy).toHaveText('a draft copy')
+    await page.keyboard.press('Meta+Shift+z')
+    await expect(draft).toHaveText('a draft')
+    await expect(copy).toHaveText('a draft copy')
     const intervening = owner.stream.length
     for(let i=0;i<26;i++) owner.thought('intervening entry ' + i)
     await expect(cm).toContainText('intervening entry 25')
@@ -176,20 +186,20 @@ test('browser writes, paginates, edits and receives live messages through a real
     assert.equal(received.content,'ask @π hello')
     assert.equal(received.metadata.to,pi.address)
     await page.locator('.cm-scroller').evaluate(el=>{el.scrollTop=0})
-    const target = cm.locator('[data-line="'+editable+'"]')
+    const target = cm.locator('[data-line="'+savedIndex+'"]')
     await expect(target).toHaveCount(1)
     await target.click()
     await page.keyboard.press('Meta+a')
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Enter')
-    await expect.poll(()=>owner.stream.read(editable).content).toBe('')
+    await expect(target).toHaveText('saved thought')
     await expect(target).toBeInViewport()
-    // JSON blocks can put the previous page outside CodeMirror's viewport.
     await page.locator('.cm-scroller').evaluate(el=>{el.scrollTop=850})
     await target.click()
-    await page.keyboard.insertText('edited again')
+    await page.keyboard.insertText('replacement')
     await page.keyboard.press('Meta+Enter')
-    await expect.poll(()=>owner.stream.read(editable).content).toBe('edited again')
+    await expect(target).toHaveText('saved thought')
+    assert.equal(owner.stream.read(savedIndex).content,'saved thought')
     await expect(target).toBeInViewport()
     for (const key of ['Meta+ArrowDown','Meta+End','Control+End','Shift+Meta+ArrowDown']) {
       await page.keyboard.press(key)
@@ -281,20 +291,17 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(cm.locator('.action-block')).toHaveCount(0)
     await expect(sharedLine).toHaveCount(1)
     await expect(cm.locator('[data-receipt="failed"]')).toHaveCount(1)
-    // The center of this thought is a link. Edit from the plain text.
+    // Saved thoughts remain selectable, but typing cannot replace or resend one.
     await sharedLine.click({position:{x:8,y:8}})
     await expect(draft).toBeInViewport()
     await page.keyboard.press('Meta+a')
-    await page.keyboard.type('edited @ - @memory')
-    await expect(cm.locator('.thought[data-editing]')).toHaveText('edited @π - @memory')
+    await page.keyboard.type('replacement @ - @memory')
+    await expect(sharedLine).toHaveCount(1)
     await page.keyboard.press('Enter')
-    await expect.poll(()=>recorded().some(e=>e.content?.function==='editExperience' && e.content.args.content==='edited @π - @memory')).toBe(true)
-    await expect(cm.locator('.sent')).toHaveCount(0)
+    assert.equal(owner.stream.read(start).content,shared)
     assert.equal(actions().length,3)
-    await expect(page.locator('.notice')).toContainText('edit saved. only new thoughts send messages')
     await expect(draft).toHaveText('')
-    // Enter exits the saved line without a click. The next tagged text
-    // must be a new draft, not another edit to the same thought.
+    // Enter returns to the visible draft.
     await page.keyboard.insertText('checking @ and @memory')
     await expect(draft).toHaveText('checking @π and @memory')
     await expect(page.locator('.notice')).toHaveCount(0)
@@ -313,7 +320,7 @@ test('browser writes, paginates, edits and receives live messages through a real
     await page.unroute('**/api/action')
     await page.getByRole('button',{name:'dismiss'}).click()
     // Refer past a page boundary, including the visible error and multi-line
-    // reply, skipping receipts, activity, private edits and history reads.
+    // reply, skipping receipts, activity and history reads.
     await draft.click()
     await page.keyboard.type('see ^3')
     const preview = draft.locator('.range-preview')
@@ -340,7 +347,8 @@ test('browser writes, paginates, edits and receives live messages through a real
     await expect(saved.locator('a.line-link')).toHaveAttribute('title',range(intervening+4,index))
     await expect(saved.locator('a.line-link')).toHaveAttribute('href',range(intervening+4,index))
     // Another entry may arrive between preview and the actual append.
-    await page.route('**/api/thought',async route=>{
+    const guarded = '**/api/thought?expectedIndex=*'
+    await page.route(guarded,async route=>{
       owner.thought('arrived during send')
       await route.continue()
     },{times:1})
@@ -353,6 +361,9 @@ test('browser writes, paginates, edits and receives live messages through a real
     const corrected = '@π ^ ('+range(arrival,arrival+1)+')'
     assert.equal(latestMessage(peer).content,corrected)
     assert.equal(owner.stream.read(arrival+1).content,corrected)
+    assert.equal(recorded().filter(e=>e.type==='thought' && e.content.startsWith('@π ^')).length,1)
+    assert.equal(actions().filter(e=>e.content.args.message===corrected).length,1)
+    assert(!recorded().some(e=>e.content?.function==='editExperience'))
     const bare = cm.locator('[data-line="'+(arrival+1)+'"]')
     await expect(bare).toHaveText('@π ^')
     await expect(bare.locator('a.line-link')).toHaveAttribute('title',range(arrival,arrival+1))
@@ -365,6 +376,26 @@ test('browser writes, paginates, edits and receives live messages through a real
     await lookup
     await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString())).toContain('arrived during send')
     await expect(page.locator('.notice')).toHaveCount(0)
+    // Repeated conflicts leave the original draft intact and send nothing.
+    const busy = owner.stream.length
+    let attempts = 0
+    await page.route(guarded,async route=>{
+      owner.thought('busy ' + ++attempts)
+      await route.continue()
+    })
+    await draft.click()
+    await page.keyboard.insertText('@π busy ^')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.notice')).toContainText('stream busy')
+    await expect(draft).toHaveText('@π busy ^')
+    await page.unroute(guarded)
+    assert.equal(attempts,3)
+    assert.deepEqual(owner.resolve([[busy,null]]).map(e=>e.content),['busy 1','busy 2','busy 3'])
+    assert.equal(latestMessage(peer).content,corrected)
+    await page.getByRole('button',{name:'dismiss'}).click()
+    await draft.click()
+    await page.keyboard.press('Meta+a')
+    await page.keyboard.press('Backspace')
     const drop = async files => cm.evaluate((node, items) => {
       const dataTransfer = new DataTransfer()
       for (const [name, bytes] of items) {
@@ -512,10 +543,6 @@ test('browser writes, paginates, edits and receives live messages through a real
     peer.thought('new thought')
     await expect(left).toContainText('new thought')
     await expect(top).toContainText('new thought')
-    peer.act({function:'editExperience',args:{index:remembered,content:'edited memory'}})
-    for (const pane of [left,top]) await expect(pane.locator('.thought').filter({hasText:'edited memory'})).toHaveCount(1)
-    peer.act({function:'editExperience',args:{index:remembered,content:''}})
-    for (const pane of [left,top]) await expect(pane.locator('.thought').filter({hasText:'edited memory'})).toHaveCount(0)
     assertNoLooks()
     // A preview appears before commit, survives a second tab opening, and
     // advances neither the agent stream nor the viewer's look history.

@@ -16,7 +16,6 @@ const refresh = StateEffect.define<void>()
 const remote = [Transaction.userEvent.of('stream.remote'), Transaction.addToHistory.of(false)]
 type Handlers = {
   submit(text: string): void
-  save(id: number, text: string): void
   draft(text: string): void
   ranges(text: string): ReturnType<typeof draftRanges>
   copy(first: number, last: number): void
@@ -173,16 +172,13 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
   function inline(state: EditorState) {
     const rows = readRows()
     const values = [], links = []
-    const selected = state.doc.lineAt(state.selection.main.head).number
     for (let i = 1; i <= state.doc.lines; i++) {
       const row = rows[i - 1]
       if ((row?.asset && handlers.assetURL) || row?.kind === 'action' || row?.kind === 'received') continue
       const line = state.doc.line(i)
-      const editing = handlers.ranges && row?.kind === 'thought' && selected === i
       values.push(Decoration.line({ attributes: {
         class: row ? row.kind + (row.resolved ? ' resolved' : '') : handlers.ranges ? 'draft' : '',
-        ...(row && { 'data-line': String(row.id), 'data-start-time': lineClock(row).time }),
-        ...(editing && { 'data-editing': '' })
+        ...(row && { 'data-line': String(row.id), 'data-start-time': lineClock(row).time })
       } }).range(line.from))
       if (!row && handlers.ranges) {
         for (const { start, end, target } of handlers.ranges(line.text)) {
@@ -216,7 +212,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
   const marks = StateField.define({
     create: inline,
     update(value, tr) {
-      return tr.docChanged || tr.selection || tr.effects.some(e => e.is(refresh)) ? inline(tr.state) : value
+      return tr.docChanged || tr.effects.some(e => e.is(refresh)) ? inline(tr.state) : value
     },
     provide: field => [
       EditorView.decorations.from(field, value => value.marks),
@@ -321,22 +317,10 @@ export function makeReader(parent: HTMLElement, label: string, settings: Setting
 
 export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, settings: Settings, handlers: Handlers) {
   let rows = initial
-  const edits = new Map<number, string>()
-  const pending = new Map<number, string>()
-  const textOf = (row: Line) => edits.get(row.id) ?? (row.kind === 'received' ? row.text || '\u200b' : row.text)
-  function documentText(value: string) { return rows.map(textOf).concat(value).join('\n') }
-  function locked(number: number) {
-    const row = rows[number - 1]
-    return !!row && (row.kind !== 'thought' || !!row.asset)
-  }
-  function commit(id?: number) {
-    if (id === undefined || !edits.has(id) || pending.has(id)) return
-    const text = edits.get(id)!
-    pending.set(id, text)
-    handlers.save(id, plain(text))
-  }
+  const textOf = (row: Line) => row.kind === 'received' ? row.text || '\u200b' : row.text
+  const historyText = () => rows.map(textOf).concat('').join('\n')
   const view = new EditorView({ parent, state: EditorState.create({
-    doc: documentText(soft(draft)),
+    doc: historyText() + soft(draft),
     extensions: [
       // Expand a bare @ as soon as the space is typed, including pasted text.
       EditorState.transactionFilter.of(tr => {
@@ -344,7 +328,7 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
         const changes: { from: number; to: number; insert: string }[] = []
         tr.changes.iterChangedRanges((_a, _b, from, to) => {
           const line = tr.newDoc.lineAt(from)
-          if (locked(line.number) || !/@[ \u00a0]/.test(line.text)) return
+          if (line.number !== tr.newDoc.lines || !/@[ \u00a0]/.test(line.text)) return
           for (const tag of tags(line.text, settings)) {
             if (tag.label !== '@') continue
             // Only expand if the space itself was inserted.
@@ -354,29 +338,19 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
         })
         return changes.length ? [tr, { changes, sequential: true }] : tr
       }),
-      streamLayout(() => rows, settings, handlers), protectLines(locked), guardStreamSelection, history(),
+      streamLayout(() => rows, settings, handlers), protectLines, guardStreamSelection, history(),
       EditorView.contentAttributes.of({ 'aria-label': 'stream', spellcheck: 'true', autocapitalize: 'sentences' }),
       EditorView.clipboardInputFilter.of(soft),
-      EditorView.domEventHandlers({
-        scroll: handlers.scroll,
-        blur() { for (const id of edits.keys()) commit(id) }
-      }),
+      EditorView.domEventHandlers({ scroll: handlers.scroll }),
       keymap.of([
         { key: 'Mod-a', run: selectCurrentLine },
-        { key: 'Mod-Enter', run(cm) {
-          const line = cm.state.doc.lineAt(cm.state.selection.main.head)
-          commit(rows[line.number - 1]?.id)
-          return true
-        } },
         { key: 'Shift-Enter', run(cm) { cm.dispatch(cm.state.replaceSelection('\u2028')); return true } },
         { key: 'Enter', run(cm) {
           if (cm.composing) return false
           const line = cm.state.doc.lineAt(cm.state.selection.main.head)
           const row = rows[line.number - 1]
           if (row) {
-            commit(row.id)
-            // Leave the edit ready to write a new thought, without pulling
-            // someone reading history to an offscreen draft.
+            // Return to a visible draft without pulling readers out of history.
             const end = cm.state.doc.length
             const caret = cm.coordsAtPos(end), box = cm.scrollDOM.getBoundingClientRect()
             if (caret && caret.top >= box.top && caret.bottom <= box.bottom) {
@@ -397,16 +371,7 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
         if (update.geometryChanged || update.docChanged || update.viewportChanged) handlers.scroll()
         if (!update.transactions.length || update.transactions.every(tr => tr.isUserEvent('stream.remote'))) return
         const doc = update.state.doc
-        if (update.docChanged) update.changes.iterChanges((_a, _b, pos) => {
-          const line = doc.lineAt(pos), row = rows[line.number - 1]
-          if (row) edits.set(row.id, line.text)
-          else handlers.draft(plain(line.text))
-        })
-        const current = doc.lineAt(update.state.selection.main.head)
-        if (update.selectionSet) {
-          const previous = update.startState.doc.lineAt(update.startState.selection.main.head)
-          if (previous.number !== current.number) commit(rows[previous.number - 1]?.id)
-        }
+        if (update.docChanged) handlers.draft(plain(doc.line(doc.lines).text))
       })
     ]
   }) })
@@ -430,7 +395,11 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
     const anchor = prepend ? readingPosition(view) : undefined
     const { doc, selection } = view.state, old = rows
     rows = next
-    const value = documentText(doc.line(doc.lines).text)
+    // Diff only history. A new row may share the draft's prefix, but undo
+    // must still track the draft, never the newly committed text.
+    const draft = doc.line(doc.lines)
+    const before = doc.sliceString(0, draft.from), after = historyText()
+    const value = after + draft.text
     const text = Text.of(value.split('\n'))
     const positions = new Map(rows.map((row, i) => [row.id, i + 1]))
     function map(pos: number) {
@@ -438,22 +407,13 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
       const line = text.line(row ? positions.get(row.id) ?? text.lines : text.lines)
       return Math.min(line.to, line.from + pos - prev.from)
     }
-    const before = doc.toString()
-    view.dispatch({ changes: value === before ? undefined : snapshotEdit(before, value),
+    view.dispatch({ changes: after === before ? undefined : snapshotEdit(before, after),
       selection: { anchor: map(selection.main.anchor), head: map(selection.main.head) },
       effects: refresh.of(), annotations: remote })
     if (anchor) restoreHistory(view, map(anchor.pos), anchor.offset)
   }
   return {
     view, apply, replaceDraft,
-    finishEditing() { for (const id of edits.keys()) commit(id) },
-    saved(id: number, success: boolean) {
-      const saved = pending.get(id)
-      pending.delete(id)
-      if (!success) return
-      if (edits.get(id) === saved) edits.delete(id)
-      else if (rows[view.state.doc.lineAt(view.state.selection.main.head).number - 1]?.id !== id) commit(id)
-    },
     jump(first: number, last: number) {
       const a = rows.findIndex(row => row.id === first), b = rows.findIndex(row => row.id === last)
       if (a < 0 || b < 0) return false

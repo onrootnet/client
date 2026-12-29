@@ -115,6 +115,7 @@ export function project(entries: Experience[], owner: string, settings: Settings
   const ownStream = !context && owner === settings.viewer
   const lines: Line[] = []
   const sent = new Map<number, { deliveries: Line['deliveries']; to: string }>()
+  // Historical edits changed the saved text but not the original delivery actions.
   const edited = new Set(entries.filter(e => e.type === 'action' && !e.metadata.rejected &&
     e.content.function === 'editExperience').map(e => e.content.args.index))
   let thought: Line | undefined

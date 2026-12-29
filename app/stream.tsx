@@ -3,12 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
 import { Connection } from '../lib/connection'
 import { makeEditor } from '../lib/editor'
-import { agentAddress, lineAddress, parseReference, plain, shortAddress, submission, tags, describe, type project } from '../lib/stream'
+import { agentAddress, lineAddress, parseReference, plain, shortAddress, submission, describe, type project } from '../lib/stream'
 import { Address, AgentPanes } from './agent-page'
 import type { AgentPage, Experience, Settings } from '../lib/types'
 
 const idle = { active: false, count: 0, failure: null as string | null }
-const editNotice = 'edit saved. only new thoughts send messages to tagged agents.'
 
 function draftVisible(view: EditorView, last = view.lineBlockAt(view.state.doc.length)) {
   const bounds = view.scrollDOM.getBoundingClientRect(), top = view.documentTop
@@ -84,7 +83,6 @@ export default function Stream() {
       draft = undefined
     }
     function changeDraft(text: string) {
-      setNotice(current => current === editNotice ? '' : current)
       void api.previewDraft(text).catch(report)
       clearTimeout(timer)
       draft = text
@@ -156,7 +154,6 @@ export default function Stream() {
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
       followingDrop = draftVisible(cm.view)
-      cm.finishEditing()
       const doc = cm.view.state.doc, text = plain(doc.line(doc.lines).text)
       if (text && !text.trim()) cm.replaceDraft('')
       const saved = text.trim() ? submit(text).then(() => true, cause => {
@@ -186,14 +183,6 @@ export default function Stream() {
         assetURL: name => api.assetURL(name),
         link,
         copy: (first, last) => void navigator.clipboard.writeText(lineAddress(config.address, first, last)).catch(report),
-        save(id, text) {
-          void api.action('editExperience', { index: id, content: text })
-            .then(() => {
-              if (!alive) return
-              cm?.saved(id, true)
-              if (tags(text, config.settings).length) setNotice(current => current || editNotice)
-            }).catch(cause => { cm?.saved(id, false); report(cause) })
-        },
         submit: text => void submit(text).catch(report)
       })
       editor.current = cm

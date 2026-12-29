@@ -107,8 +107,7 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   font: 400 13px/21px var(--stream-mono); font-variant-numeric: tabular-nums;
   color: rgb(17 17 17 / 20%); letter-spacing: 0;
 }
-:where([data-pointer]) .editor-host [data-line]:hover::before,
-.editor-host .cm-focused [data-line][data-editing]::before {
+:where([data-pointer]) .editor-host [data-line]:hover::before {
   content: attr(data-line);
 }
 @container (max-width: 480px) {

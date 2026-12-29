@@ -5,6 +5,7 @@ const headers = { 'x-rootnet-client': '1' }
 
 // A denied read or subscription cannot be fixed by reconnecting.
 class AccessError extends Error {}
+class IndexConflict extends Error {}
 
 type ThoughtDelta = { index: number; timestamp: string; delta: string }
 
@@ -35,6 +36,7 @@ export class Connection {
       ...(path === 'draft' ? { keepalive: true } : { signal: this.controller.signal })
     })
     const result = await res.json()
+    if (res.status === 409 && path.startsWith('thought?')) throw new IndexConflict(result.error)
     if (!res.ok && path.startsWith('read?') && res.status < 500) throw new AccessError(result.error)
     if (!res.ok) throw Error(result.error)
     return result
@@ -138,9 +140,8 @@ export class Connection {
     this.render(true)
   }
 
-  ranges(text: string, index = this.cursor + 1) {
-    const lines = index > this.cursor ? this.lines : this.lines.filter(line => line.id < index)
-    return draftRanges(text, this.config.address, lines, index, this.hasPrevious)
+  ranges(text: string) {
+    return draftRanges(text, this.config.address, this.lines, this.cursor + 1, this.hasPrevious)
   }
 
   async previewDraft(text: string) {
@@ -164,7 +165,7 @@ export class Connection {
   }
 
   private async catchUp() {
-    const changed = new Set<number>()
+    let end: number | undefined
     let created = false
     let last = this.cursor
     for (;;) {
@@ -173,18 +174,14 @@ export class Connection {
       for (const entry of page.entries as Experience[]) {
         this.entries.set(entry.index, entry)
         if (entry.type !== 'action' || entry.metadata.rejected) continue
-        const { function: fn, args } = entry.content
-        if (fn === 'createSubagent') created = true
-        if (fn === 'editExperience' && this.entries.has(args.index)) changed.add(args.index)
+        if (entry.content.function === 'createSubagent') created = true
       }
+      // Stop at the first snapshot even on a continuously growing stream.
+      end ??= Number(page.end)
       last = page.last
-      if (last >= page.end) break
+      if (last >= end) break
     }
     if (created) await this.session()
-    for (const index of changed) {
-      const { resolved, ...entry } = await this.request('resolve?index=' + index)
-      this.entries.set(index, entry)
-    }
     this.cursor = last
     this.render()
   }
@@ -192,25 +189,25 @@ export class Connection {
   submit(text: string, recipients: string[]) {
     return this.run(async () => {
       let thought = text
-      const relative = this.ranges(text).length > 0
-      if (relative) {
-        await this.catchUp()
-        thought = expandRanges(text, await this.loadRanges(text))
-      }
-      const { index } = await this.request('thought', thought)
-      // Once saved, never restore the draft or retry a possibly successful
-      // delivery. Runtime rejections arrive as observations in the live feed.
-      if (relative && index !== this.cursor + 1) {
-        // Another entry landed between the read and the append. Anchor the
-        // saved reference to the actual thought before sharing it.
-        try {
+      if (!this.ranges(text).length) {
+        await this.request('thought', thought)
+      } else {
+        // Only retry a confirmed conflict: no thought was appended.
+        for (let attempt = 1; ; attempt++) {
           await this.catchUp()
-          thought = expandRanges(text, this.ranges(text, index))
-          await this.performAction('editExperience', { index, content: thought })
-        } catch (cause) {
-          return 'thought saved. could not update the range, skipped delivery. ' + (cause as Error).message
+          thought = expandRanges(text, await this.loadRanges(text))
+          const expected = this.cursor + 1
+          try {
+            const { index } = await this.request('thought?expectedIndex=' + expected, thought)
+            if (index !== expected) return 'thought saved with a stale range. skipped delivery. update the agent runtime.'
+            break
+          } catch (cause) {
+            if (!(cause instanceof IndexConflict)) throw cause
+            if (attempt === 3) throw Error('stream busy. thought not saved or sent. try again.')
+          }
         }
       }
+      // Never retry a possibly successful delivery.
       const uncertain: string[] = []
       for (const to of recipients) {
         try {
@@ -301,10 +298,6 @@ export class Connection {
       } else if (last >= next) {
         const rows = await this.read(lineAddress(address, next, last))
         stream = stream.concat(rows)
-        if (rows.some(row => row.type === 'action' && !row.metadata.rejected &&
-            row.content.function === 'editExperience')) {
-          stream = await this.read(lineAddress(address, stream[0].index, last))
-        }
       } else return
 
       this.visitPage = { stream, attention: await this.read(address + '/attention') }
