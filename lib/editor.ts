@@ -5,7 +5,7 @@ import { search, searchKeymap } from '@codemirror/search'
 import { protectLines, selectionRange } from './line-rules'
 import { guardStreamSelection, selectCurrentLine } from './line-selection'
 import { lineClock } from './line-clock'
-import { codeBlock } from './action-json'
+import { actionBlock } from './action-json'
 import { linkSpans, messageBody } from './chat-format'
 import { agentAddress, defaultTag, plain, shortAddress, soft, tags, type draftRanges } from './stream'
 import { snapshotEdit } from './message-scroll'
@@ -98,7 +98,7 @@ class ActionBlock extends WidgetType {
     if (this.row.resolved) block.classList.add('resolved')
     block.dataset.line = String(this.row.id)
     block.dataset.startTime = lineClock(this.row).time
-    block.append(codeBlock(plain(this.row.text), true))
+    block.append(actionBlock(plain(this.row.text)))
     return block
   }
 }

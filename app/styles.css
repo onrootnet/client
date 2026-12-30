@@ -44,6 +44,15 @@ main { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
   font: 400 13px/1.55 var(--stream-mono); letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .action-json code { font: inherit; }
+.tool-definition { background: #f5f5f3; border-radius: 8px; padding: 12px 16px; color: #686860; font: 400 13px/1.55 var(--stream-mono); white-space: normal; overflow-wrap: anywhere; }
+.tool-definition > .action-json { padding: 12px 0; color: #292926; }
+.tool-definition summary { cursor: pointer; }
+.tool-definition details .action-json { padding: 12px 0 0; }
+.tool-definition .tok-keyword { color: #84429b; }
+.tool-definition .tok-string { color: #356645; }
+.tool-definition .tok-number { color: #945016; }
+.tool-definition .tok-propertyName { color: #35559a; }
+.tool-definition .tok-comment { color: #686860; }
 .json-key { color: #35559a; }
 .json-string { color: #356645; }
 .json-number { color: #945016; }

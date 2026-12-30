@@ -568,6 +568,21 @@ test('browser writes, paginates, protects history and receives live messages thr
     assert.equal(peer.stream.read(next).type, 'thought')
     assert.equal(peer.stream.read(next).content, 'checking the logs')
     assert.equal(subscriptions().length,1)
+    const execute = `async (self, input) => {
+  return '<img src=x>' + input
+}`
+    const definition = {id:'demo',description:'demo',input:{},output:{},execute}
+    for (const fn of ['createTool','updateTool']) {
+      const index = peer.act({function:fn,args:definition})
+      const view = left.locator(`[data-line="${index}"] .tool-definition`)
+      await expect(view).toBeVisible()
+      assert.equal(await view.locator(':scope > pre code').textContent(),execute)
+      await expect(view.locator('.tok-keyword').first()).toBeVisible()
+      await expect(view.locator('img')).toHaveCount(0)
+      await view.locator('summary').click()
+      await expect(view.locator('details pre')).toBeVisible()
+      assert.deepEqual(JSON.parse(await view.locator('details pre').textContent()),peer.stream.read(index).content)
+    }
     await top.locator('.cm-scroller').evaluate(el=>{el.scrollTop=0})
     await top.getByRole('link',{name:'from '+me.address}).click()
     await expect(cm).toBeVisible()
