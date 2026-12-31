@@ -21,7 +21,7 @@ export default function Stream() {
   const [page, setPage] = useState<AgentPage>()
   const [visiting, setVisiting] = useState(false)
   const host = useRef<HTMLDivElement>(null)
-  const bubble = useRef<HTMLDivElement>(null)
+  const surface = useRef<HTMLElement>(null)
   const writer = useRef<HTMLDivElement>(null)
   const [lines, setLines] = useState<Line[]>([])
   const [actions, setActions] = useState<HistoryActions>()
@@ -79,16 +79,15 @@ export default function Stream() {
       current = next
       setStatus({ active: next.active, count: next.count, failure: next.failure })
       if (!layout) return
-      let animate = false
-      for (const line of next.lines) if (submitted.delete(line.id)) animate = true
-      layout.update(() => flushSync(() => setLines(next.lines)), prepend, animate)
+      let saved = false
+      for (const line of next.lines) if (submitted.delete(line.id)) saved = true
+      layout.update(() => flushSync(() => setLines(next.lines)), prepend, saved)
       cm?.refreshRanges()
     }
     async function submit(text: string) {
       const { thought, recipients } = submission(text, api.config.settings)
       cm!.replaceDraft('')
       cm!.view.focus()
-      layout!.latest()
       try {
         const warning = await api.submit(thought, recipients, index => submitted.add(index))
         if (warning) report(warning)
@@ -113,7 +112,7 @@ export default function Stream() {
       if (!cm) return
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
-      layout?.latest()
+      layout?.followDrop()
       const doc = cm.view.state.doc, text = plain(doc.line(doc.lines).text)
       if (text && !text.trim()) cm.replaceDraft('')
       const saved = text.trim() ? submit(text).then(() => true, cause => {
@@ -147,24 +146,25 @@ export default function Stream() {
         link,
         submit: text => void submit(text).catch(report)
       }
-      setActions({
-        settings: config.settings, link,
-        assetURL: name => api.assetURL(name),
-        copy: (first, last) => void navigator.clipboard.writeText(lineAddress(config.address, first, last)).catch(report)
-      })
-      setLines(current.lines)
       cm = makeEditor(writer.current!, drafts.initial, config.settings, handlers)
       editor.current = cm
-      classify(drafts.initial)
+      flushSync(() => {
+        setActions({
+          settings: config.settings, link,
+          assetURL: name => api.assetURL(name),
+          copy: (first, last) => void navigator.clipboard.writeText(lineAddress(config.address, first, last)).catch(report)
+        })
+        setLines(current.lines)
+        classify(drafts!.initial)
+      })
       send.current = () => {
         const text = plain(cm!.view.state.doc.toString())
         if (text.trim() && !cm!.view.composing) handlers.submit(text)
       }
       const view = cm.view
-      view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true })
+      view.dispatch({ selection: { anchor: view.state.doc.length } })
       if (!matchMedia('(pointer: coarse)').matches) view.focus()
-      layout = canvas(host.current!, bubble.current!, earlier)
-      layout.latest()
+      layout = canvas(surface.current!, host.current!, view, earlier)
       void api.watch(setOnline).catch(report)
     }
     function canWrite(event: Event) {
@@ -247,17 +247,19 @@ export default function Stream() {
 
   return <main>
     {tree}
-    <section className="canvas">
+    <section className="canvas" ref={surface}>
       <History host={host} rows={lines} actions={actions} />
-      <div className="composer" data-mode={mode} ref={bubble}
-        onClick={e => { if (e.target === e.currentTarget) editor.current?.view.focus() }}>
-        <div className="editor-host writer" ref={writer}/>
-        {mode !== 'empty' && <button className="submit" aria-label={mode === 'message' ? 'send message' : 'save thought'}
-          onMouseDown={e => e.preventDefault()} onClick={() => send.current()}>
-          {mode === 'message' ?
-            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4m-5 5 5-5 5 5"/></svg> :
-            'save'}
-        </button>}
+      <div className="writing">
+        <div className="composer" data-mode={mode}
+          onClick={e => { if (e.target === e.currentTarget) editor.current?.view.focus() }}>
+          <div className="editor-host writer" ref={writer}/>
+          {mode !== 'empty' && <button className="submit" aria-label={mode === 'message' ? 'send message' : 'save thought'}
+            onMouseDown={e => e.preventDefault()} onClick={() => send.current()}>
+            {mode === 'message' ?
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4m-5 5 5-5 5 5"/></svg> :
+              'save'}
+          </button>}
+        </div>
       </div>
     </section>
     {!settings && <div className="opening">{notice || 'opening your stream…'}</div>}

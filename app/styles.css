@@ -165,24 +165,19 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 .pane .editor-host > .cm-editor > .cm-scroller > .cm-content > .resolved { padding-left: 14px; }
 .empty { position: absolute; grid-row: 2; inset: 50% 0 auto; text-align: center; color: var(--muted); }
 
-/* The scroll surface stays the same size as the draft travels. */
+/* History and draft share one scroll surface. */
 .canvas {
-  position: relative; min-height: 0; container-type: inline-size;
+  min-height: 0; container-type: inline-size; overflow: auto; overscroll-behavior: contain;
+  mask-image: linear-gradient(transparent, black 48px);
   --gutter: clamp(18px, calc((100cqw - 640px) / 2), 82px);
-  --rest: 33dvh; --floor: max(16px, env(safe-area-inset-bottom));
-  --bottom: max(calc(var(--floor) + var(--save-overhang, 0px)), calc(var(--rest) - var(--travel, 0px)));
-  --draft-top: calc(100% - var(--bottom) - var(--draft-height, 41px));
 }
-.history {
-  color: #30312e; font-weight: 440; overflow: auto; overscroll-behavior: contain; outline: none;
-  mask-image: linear-gradient(transparent 0, #000 72px, #000 calc(var(--draft-top) - 16px), transparent var(--draft-top));
-}
+.history { height: auto; color: #30312e; font-weight: 440; outline: none; }
 .history-lines {
   max-width: calc(640px + 2 * var(--gutter)); padding-inline: var(--gutter); margin-inline: auto;
-  padding-top: 80px; min-height: calc(100% - var(--rest) - var(--draft-height, 41px));
-  display: flex; flex-direction: column; justify-content: flex-end;
+  padding-top: 80px;
 }
-.history::after { content: ''; display: block; height: calc(var(--rest) + var(--draft-height, 41px)); }
+/* Anchor late media loads to history, never to the focused draft. */
+.writing { overflow-anchor: none; display: flow-root; min-height: calc(100% - 48px); }
 .history .text-line { white-space: break-spaces; tab-size: 4; overflow-wrap: anywhere; min-height: calc(1lh + var(--space-related)); }
 @media (max-width: 768px) { .history-lines { padding-top: 48px; } }
 @container (max-width: 803px) {
@@ -195,27 +190,27 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 /* Share the history column. The paper extends into the gutters, not the text. */
 .composer {
   --inset: min(20px, var(--gutter) - 8px);
-  --column: min(640px, 100% - var(--scrollbar, 0px) - 2 * var(--gutter));
-  position: absolute; inset-inline: 0 var(--scrollbar, 0px); margin-inline: auto; bottom: var(--bottom);
-  width: calc(var(--column) + 2 * var(--inset)); padding: 0 var(--inset) 20px; cursor: text;
+  --column: min(640px, 100% - 2 * var(--gutter));
+  position: relative; margin-inline: auto; margin-top: -10px;
+  width: calc(var(--column) + 2 * var(--inset)); padding: 10px var(--inset) 20px; cursor: text;
   color: #30312e; border-radius: 18px;
-  transition: bottom 160ms ease-out, background-color 160ms, box-shadow 160ms, color 160ms;
+  transition: background-color 160ms, box-shadow 160ms, color 160ms;
 }
 .composer:has(.writer:empty) { visibility: hidden; }
 .composer[data-mode=message] {
-  padding-top: 20px; background: #eff6ff; box-shadow: inset 0 0 0 1px #d8e9fb; color: #205183;
+  background: #eff6ff; box-shadow: inset 0 0 0 1px #d8e9fb; color: #205183;
 }
 .writer { height: auto; font-weight: 440; }
 .composer[data-mode=message] .writer { margin-inline-end: 48px; --user-ink: #125da6; }
 .writer > .cm-editor { height: auto; }
 .writer > .cm-editor > .cm-scroller {
-  max-height: max(24px, calc(60dvh - 80px)); mask-image: none; scrollbar-gutter: auto; overscroll-behavior: contain;
+  overflow: visible; mask-image: none; scrollbar-gutter: auto;
 }
 .writer > .cm-editor > .cm-scroller > .cm-content { flex: auto; padding: 0; }
 .writer > .cm-editor > .cm-scroller > .cm-content > .cm-line { padding: 0; }
 .submit { display: none; }
 .composer[data-mode=message] .submit {
-  position: absolute; right: max(6px, var(--inset) - 7px); bottom: 9px;
+  position: absolute; right: max(6px, var(--inset) - 7px); bottom: 7px;
   display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%;
   background: radial-gradient(circle, #d8eaff 56%, transparent 58%); color: #165fae;
 }
@@ -223,8 +218,7 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   background: radial-gradient(circle, #c7e1ff 56%, transparent 58%); color: #0d4d94;
 }
 @media (any-pointer: coarse) {
-  /* The 44px save target starts 18px above the composer’s bottom. */
-  .canvas:has(.composer[data-mode=thought]) { --save-overhang: 26px; }
+  .writing { padding-bottom: calc(26px + max(16px, env(safe-area-inset-bottom))); }
   .composer[data-mode=thought] .submit {
     display: block; position: absolute; top: calc(100% - 18px); right: var(--inset); min-height: 44px; min-width: 56px; color: #60625b;
   }

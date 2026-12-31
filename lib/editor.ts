@@ -283,6 +283,10 @@ export function makeEditor(parent: HTMLElement, draft: string, settings: Setting
       }),
       streamLayout(() => rows, settings, handlers), protectLines, history(),
       EditorView.contentAttributes.of({ 'aria-label': 'draft', spellcheck: 'true', autocapitalize: 'sentences' }),
+      // Leave the top fade and the space for touch controls clear.
+      EditorView.scrollMargins.of(() => ({
+        top: 43, bottom: 17 + parseFloat(getComputedStyle(parent.closest('.writing')!).paddingBottom)
+      })),
       EditorView.clipboardInputFilter.of(soft),
       keymap.of([
         { key: 'Mod-a', run: selectCurrentLine },

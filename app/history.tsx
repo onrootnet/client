@@ -81,10 +81,11 @@ function select(first: Element, last: Element) {
   selection.addRange(range)
 }
 
-export function jump(box: HTMLElement, first: number, last: number) {
+export function jump(history: HTMLElement, first: number, last: number) {
+  const box = history.parentElement!
   const start = box.querySelector(`[data-line="${first}"]`), end = box.querySelector(`[data-line="${last}"]`)
   if (!start || !end) return false
-  box.focus({ preventScroll: true })
+  history.focus({ preventScroll: true })
   select(start, end)
   box.scrollTop += start.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2
   return true
