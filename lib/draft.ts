@@ -30,6 +30,10 @@ export function draftStore(api: Connection, report: (cause: unknown) => void) {
     timer = setTimeout(flush, 120)
   }
   if (initial !== api.config.draft) change(initial)
-  else void api.previewDraft(initial).catch(report)
+  else {
+    // A successful pagehide save may outlive the document that sent it.
+    try { if (sessionStorage.getItem(key) === initial) sessionStorage.removeItem(key) } catch {}
+    void api.previewDraft(initial).catch(report)
+  }
   return { initial, change, flush }
 }

@@ -768,6 +768,11 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.emulateMedia({reducedMotion:'reduce'})
     await expect(bubble).toHaveCSS('transition-duration','0s')
     await page.route('**/api/tree',route=>route.fulfill({status:503,json:{error:'unavailable'}}))
+    const diskDraft=()=>JSON.parse(readFileSync(join(dir,'.client/drafts.json'))).draft
+    const tabDraft=()=>page.evaluate(key=>sessionStorage.getItem(key),'draft:'+me.address)
+    const previousDraft=diskDraft()
+    const unsaved='keep this\nsecond line'
+    assert.notEqual(previousDraft,unsaved)
     // A pagehide keepalive can outlive Playwright's page routes. Fail the
     // PUT at fetch time in both documents, including the final flush.
     await page.addInitScript(()=>{
@@ -787,9 +792,13 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.keyboard.press('Shift+Enter')
     await page.keyboard.insertText('second line')
     await expect(page.locator('.notice')).toContainText('draft not saved')
+    assert.equal(diskDraft(),previousDraft)
+    assert.equal(await tabDraft(),unsaved)
     await page.reload()
     await expect(draft).toHaveText('keep this second line')
     await expect(page.locator('.notice')).toContainText('draft not saved')
+    assert.equal(diskDraft(),previousDraft)
+    assert.equal(await tabDraft(),unsaved)
     await page.evaluate(()=>sessionStorage.setItem('allowSave','yes'))
     await page.getByRole('button',{name:'dismiss'}).click()
     await writer.focus()
@@ -807,7 +816,14 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(writer).toBeFocused()
     await expect(draft).toHaveText('')
     await settledAtLatest()
-    await expect.poll(()=>JSON.parse(readFileSync(join(dir,'.client/drafts.json'))).draft).toBe('')
+    await expect.poll(diskDraft).toBe('')
+    await expect.poll(tabDraft).toBe(null)
+    // Simulate the redundant copy left by a successful pagehide keepalive.
+    await page.evaluate(key=>sessionStorage.setItem(key,''),'draft:'+me.address)
+    await page.reload()
+    await expect(writer).toBeVisible()
+    assert.equal(await tabDraft(),null)
+    await expect(page.locator('.notice')).toHaveCount(0)
     await page.unroute('**/api/tree')
     assert.deepEqual(errors,[])
   } catch (error) {
