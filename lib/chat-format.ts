@@ -1,6 +1,6 @@
 import { messageCodeBlock } from './action-json';
-import type { Settings } from './types';
-import {expandedPattern, shortAddress, streamPattern, tags} from './stream';
+import type { Line, Settings } from './types';
+import {agentAddress, plain, expandedPattern, shortAddress, streamPattern, tags} from './stream';
 
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
@@ -61,4 +61,26 @@ export function messageBody(text: string, settings: Settings) {
     pre.replaceWith(messageCodeBlock(pre.textContent ?? ''));
   }
   return body;
+}
+
+export function sameLine(a: Line, b: Line) {
+  return a.id === b.id && a.kind === b.kind && a.text === b.text && a.createdAt === b.createdAt &&
+    a.resolved === b.resolved && a.author === b.author && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
+}
+
+export function receivedMessage(row: Line, settings: Settings) {
+  const body = messageBody(plain(row.text), settings)
+  if (row.author) {
+    const linked = agentAddress.test(row.author)
+    const name = shortAddress(row.author, settings.viewer)
+    const author = document.createElement(linked ? 'a' : 'span')
+    author.className = 'message-author'
+    author.textContent = name
+    if (linked) author.setAttribute('href', '/' + row.author)
+    author.setAttribute('aria-label', 'from ' + name)
+    const first = body.firstElementChild
+    if (first?.matches('p,h1,h2,h3,h4,h5,h6')) first.prepend(author, ': ')
+    else body.prepend(author, ': ')
+  }
+  return body
 }

@@ -1,14 +1,13 @@
 import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { protectLines, selectionRange } from './line-rules'
+import { protectLines } from './line-rules'
 import { selectCurrentLine } from './line-selection'
 import { lineClock } from './line-clock'
 import { actionBlock } from './action-json'
-import { linkSpans, messageBody } from './chat-format'
-import { agentAddress, defaultTag, plain, shortAddress, soft, tags, type draftRanges } from './stream'
+import { linkSpans, receivedMessage, sameLine } from './chat-format'
+import { defaultTag, plain, shortAddress, soft, tags, type draftRanges } from './stream'
 import { snapshotEdit } from './message-scroll'
-import { mediaType } from './assets.mjs'
 import type { Line, Settings } from './types'
 
 const refresh = StateEffect.define<void>()
@@ -17,9 +16,7 @@ type Handlers = {
   submit(text: string): void
   draft(text: string): void
   ranges(text: string): ReturnType<typeof draftRanges>
-  copy(first: number, last: number): void
   link(href: string): void
-  assetURL(name: string): Promise<string>
 }
 
 function el(tag: string, className: string, text = '') {
@@ -27,10 +24,6 @@ function el(tag: string, className: string, text = '') {
   node.className = className
   node.textContent = text
   return node
-}
-function sameLine(a: Line, b: Line) {
-  return a.id === b.id && a.kind === b.kind && a.text === b.text && a.createdAt === b.createdAt &&
-    a.resolved === b.resolved && a.author === b.author && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
 }
 // A saved shortcut and its hidden address move and delete as one link.
 class RangeLink extends WidgetType {
@@ -50,42 +43,6 @@ class DayBreak extends WidgetType {
   eq(other: DayBreak) { return other.day === this.day }
   get estimatedHeight() { return 224 }
   toDOM() { return el('div', 'stream-day', this.day) }
-}
-class Asset extends WidgetType {
-  constructor(readonly row: Line, readonly url: Handlers['assetURL']) { super() }
-  eq(other: Asset) { return this.row.id === other.row.id && this.row.asset === other.row.asset }
-  get estimatedHeight() { return mediaType(this.row.asset!) ? 240 : 40 }
-  toDOM(view: EditorView) {
-    const name = this.row.asset!
-    const outer = el('section', 'line-block asset-block')
-    outer.dataset.line = String(this.row.id)
-    outer.dataset.startTime = lineClock(this.row).time
-    const link = document.createElement('a')
-    link.textContent = name
-    link.download = name
-    outer.append(link)
-    void this.url(name).then(url => {
-      if (!outer.isConnected) return
-      link.href = url
-      const type = mediaType(name)?.split('/')[0]
-      if (!type) return
-      const media = document.createElement(type === 'image' ? 'img' : type === 'video' ? 'video' : 'audio')
-      if (media instanceof HTMLImageElement) {
-        media.alt = name
-        media.draggable = false
-        media.onload = () => view.requestMeasure()
-      } else {
-        media.controls = true
-        media.preload = 'metadata'
-        media.onloadedmetadata = () => view.requestMeasure()
-      }
-      media.onerror = () => { outer.replaceChildren(link); view.requestMeasure() }
-      media.src = url
-      outer.replaceChildren(media)
-      view.requestMeasure()
-    }).catch(() => { link.textContent = name + ' (unavailable)' })
-    return outer
-  }
 }
 class ActionBlock extends WidgetType {
   constructor(readonly row: Line) { super() }
@@ -118,17 +75,7 @@ class Bubble extends WidgetType {
     const frame = el('div', 'block-frame')
     outer.append(frame)
     const body = el('div', 'message-text')
-    body.append(messageBody(plain(row.text), this.settings))
-    if (row.author) {
-      const linked = agentAddress.test(row.author)
-      const name = shortAddress(row.author, this.settings.viewer)
-      const author = el(linked ? 'a' : 'span', 'message-author', name)
-      if (linked) author.setAttribute('href', '/' + row.author)
-      author.setAttribute('aria-label', 'from ' + name)
-      const first = body.firstElementChild
-      if (first?.matches('p,h1,h2,h3,h4,h5,h6')) first.prepend(author, ': ')
-      else body.prepend(author, ': ')
-    }
+    body.append(receivedMessage(row, this.settings))
     frame.append(body)
     outer.onclick = event => {
       const target = (event.target as HTMLElement).closest('a')
@@ -138,7 +85,7 @@ class Bubble extends WidgetType {
   }
 }
 
-type DisplayHandlers = Pick<Handlers, 'link'> & Partial<Pick<Handlers, 'assetURL' | 'ranges'>> & { days?: boolean }
+type DisplayHandlers = Pick<Handlers, 'link'> & Partial<Pick<Handlers, 'ranges'>> & { days?: boolean }
 
 // Both the writable stream and read-only panes use these exact decorations,
 // widgets and text links. Only the writer has a draft.
@@ -155,8 +102,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
         decorations.push(Decoration.widget({ widget: new DayBreak(day), block: true, side: -1 }).range(line.from))
         lastDay = day
       }
-      const widget = row.asset && handlers.assetURL ? new Asset(row, handlers.assetURL)
-        : row.kind === 'action' ? new ActionBlock(row)
+      const widget = row.kind === 'action' ? new ActionBlock(row)
         : row.kind === 'received' ? new Bubble(row, handlers.link, settings) : null
       if (widget) decorations.push(Decoration.replace({ widget, block: true, inclusive: true }).range(line.from, line.to))
     }
@@ -172,7 +118,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
     const values = [], links = []
     for (let i = 1; i <= state.doc.lines; i++) {
       const row = rows[i - 1]
-      if ((row?.asset && handlers.assetURL) || row?.kind === 'action' || row?.kind === 'received') continue
+      if (row?.kind === 'action' || row?.kind === 'received') continue
       const line = state.doc.line(i)
       values.push(Decoration.line({ attributes: {
         class: row ? row.kind + (row.resolved ? ' resolved' : '') : handlers.ranges ? 'draft' : '',
@@ -283,37 +229,26 @@ function restoreHistory(view: EditorView, pos: number, offset: number) {
   restorePosition(view, pos, offset)
 }
 
-export function makeReader(parent: HTMLElement, label: string, settings: Settings, link: Handlers['link'], writer?: Handlers) {
+export function makeReader(parent: HTMLElement, label: string, settings: Settings, link: Handlers['link']) {
   let rows: Line[] = []
   const view = new EditorView({ parent, extensions: [
-    streamLayout(() => rows, settings, { link, assetURL: writer?.assetURL, days: label === 'stream' }),
+    streamLayout(() => rows, settings, { link, days: label === 'stream' }),
     EditorState.readOnly.of(true), EditorView.editable.of(false),
     EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
-    keymap.of([
-      { key: 'Mod-a', run: selectCurrentLine },
-      { key: 'Mod-Shift-c', run(cm) {
-        if (!writer || !rows.length) return false
-        const { from, to } = cm.state.selection.main
-        const range = selectionRange(cm.state.doc, from, to)
-        if (range) writer.copy(rows[range.first - 1].id, rows[range.last - 1].id)
-        return true
-      } }
-    ])
+    keymap.of([{ key: 'Mod-a', run: selectCurrentLine }])
   ] })
   function apply(next: Line[], prepend: boolean) {
     const box = view.scrollDOM
     const follow = !rows.length || box.scrollHeight - box.scrollTop - box.clientHeight < 12
-    const anchor = prepend || (writer && !follow) ? readingPosition(view) : undefined
+    const anchor = prepend ? readingPosition(view) : undefined
     const before = view.state.doc.toString()
-    let after = next.map(row => row.text || '\u200b').join('\n')
-    // A terminal boundary keeps the last experience selectable like any other.
-    if (writer && next.length) after += '\n'
+    const after = next.map(row => row.text || '\u200b').join('\n')
     const unchanged = rows.length === next.length && rows.every((row, i) => sameLine(row, next[i]))
     rows = next
     if (unchanged) return
     const tr = view.state.update({ changes: snapshotEdit(before, after), effects: refresh.of(), annotations: remote })
     view.update([tr])
-    if (!writer && follow && !prepend) {
+    if (follow && !prepend) {
       box.scrollTop = box.scrollHeight
       view.requestMeasure({
         read: () => box.scrollHeight,
@@ -322,17 +257,7 @@ export function makeReader(parent: HTMLElement, label: string, settings: Setting
     }
     if (anchor) restoreHistory(view, tr.changes.mapPos(anchor.pos, 1), anchor.offset)
   }
-  return { view, apply,
-    jump(first: number, last: number) {
-      const a = rows.findIndex(row => row.id === first), b = rows.findIndex(row => row.id === last)
-      if (a < 0 || b < 0) return false
-      const doc = view.state.doc, start = doc.line(a + 1), finish = doc.line(b + 1)
-      view.dispatch({ selection: { anchor: finish.to, head: start.from },
-        effects: EditorView.scrollIntoView(start.from, { y: 'center' }) })
-      view.focus()
-      return true
-    }
-  }
+  return { view, apply }
 }
 
 export function makeEditor(parent: HTMLElement, draft: string, settings: Settings, handlers: Handlers) {

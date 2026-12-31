@@ -1,4 +1,4 @@
-import { EditorState, type Text } from '@codemirror/state'
+import { EditorState } from '@codemirror/state'
 
 // Each experience occupies one logical editor line. Soft breaks stay inside it.
 export const protectLines = EditorState.transactionFilter.of(tr => {
@@ -10,9 +10,3 @@ export const protectLines = EditorState.transactionFilter.of(tr => {
   })
   return ok ? tr : []
 })
-
-export function selectionRange(doc: Text, from: number, to: number) {
-  const first = doc.lineAt(from).number, end = doc.lineAt(to)
-  const last = Math.min(doc.lines - 1, end.number - Number(to > from && end.from === to))
-  return first > last ? null : { first, last }
-}

@@ -1,13 +1,15 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { History, jump, type HistoryActions } from './history'
 import { Tree } from './tree'
 import { canvas } from '../lib/canvas'
 import { draftStore } from '../lib/draft'
 import { Connection } from '../lib/connection'
-import { makeEditor, makeReader } from '../lib/editor'
+import { makeEditor } from '../lib/editor'
 import { agentAddress, lineAddress, parseReference, plain, soft, shortAddress, submission, describe, type project } from '../lib/stream'
 import { AgentPanes } from './agent-page'
-import type { AgentPage, Experience, Settings } from '../lib/types'
+import type { AgentPage, Experience, Line, Settings } from '../lib/types'
 
 const idle = { active: false, count: 0, failure: null as string | null }
 
@@ -21,7 +23,8 @@ export default function Stream() {
   const host = useRef<HTMLDivElement>(null)
   const bubble = useRef<HTMLDivElement>(null)
   const writer = useRef<HTMLDivElement>(null)
-  const reader = useRef<ReturnType<typeof makeReader> | null>(null)
+  const [lines, setLines] = useState<Line[]>([])
+  const [actions, setActions] = useState<HistoryActions>()
   const send = useRef<() => void>(() => {})
   const dialog = useRef<HTMLDialogElement>(null)
   const editor = useRef<ReturnType<typeof makeEditor> | null>(null)
@@ -46,7 +49,7 @@ export default function Stream() {
     if (!api) return
     void api.reference(target).then(rows => {
       if (connection.current !== api) return
-      if (ref.address === api.config.address && reader.current?.jump(ref.first, ref.last)) return
+      if (ref.address === api.config.address && host.current && jump(host.current, ref.first, ref.last)) return
       setPreview({ target, rows })
       dialog.current?.showModal()
     }).catch(cause => { if (connection.current === api) setNotice(cause.message) })
@@ -55,7 +58,6 @@ export default function Stream() {
   useEffect(() => {
     let alive = true, loading = false
     let cm: ReturnType<typeof makeEditor> | undefined
-    let historyView: ReturnType<typeof makeReader> | undefined
     let layout: ReturnType<typeof canvas> | undefined
     let drafts: ReturnType<typeof draftStore> | undefined
     let current: ReturnType<typeof project> = { lines: [], ...idle }
@@ -76,10 +78,10 @@ export default function Stream() {
       if (!alive) return
       current = next
       setStatus({ active: next.active, count: next.count, failure: next.failure })
-      if (!layout || !historyView) return
+      if (!layout) return
       let animate = false
       for (const line of next.lines) if (submitted.delete(line.id)) animate = true
-      layout.update(() => historyView!.apply(next.lines, prepend), animate)
+      layout.update(() => flushSync(() => setLines(next.lines)), prepend, animate)
       cm?.refreshRanges()
     }
     async function submit(text: string) {
@@ -142,14 +144,15 @@ export default function Stream() {
       const handlers: Parameters<typeof makeEditor>[3] = {
         draft(text) { drafts!.change(text); classify(text) },
         ranges: text => api.ranges(text),
-        assetURL: name => api.assetURL(name),
         link,
-        copy: (first, last) => void navigator.clipboard.writeText(lineAddress(config.address, first, last)).catch(report),
         submit: text => void submit(text).catch(report)
       }
-      historyView = makeReader(host.current!, 'stream', config.settings, link, handlers)
-      historyView.apply(current.lines, false)
-      reader.current = historyView
+      setActions({
+        settings: config.settings, link,
+        assetURL: name => api.assetURL(name),
+        copy: (first, last) => void navigator.clipboard.writeText(lineAddress(config.address, first, last)).catch(report)
+      })
+      setLines(current.lines)
       cm = makeEditor(writer.current!, drafts.initial, config.settings, handlers)
       editor.current = cm
       classify(drafts.initial)
@@ -160,14 +163,14 @@ export default function Stream() {
       const view = cm.view
       view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true })
       if (!matchMedia('(pointer: coarse)').matches) view.focus()
-      layout = canvas(historyView.view, bubble.current!, earlier)
+      layout = canvas(host.current!, bubble.current!, earlier)
       layout.latest()
       void api.watch(setOnline).catch(report)
     }
     function canWrite(event: Event) {
       const target = event.target
       return cm && !cm.view.hasFocus && !dialog.current?.open && !event.defaultPrevented &&
-        target instanceof HTMLElement && !target.closest('a, button, input, textarea, select, summary, audio, video, [contenteditable=true], [role=textbox]:not(.history .cm-content)') &&
+        target instanceof HTMLElement && !target.closest('a, button, input, textarea, select, summary, audio, video, [contenteditable=true], [role=textbox]') &&
         window.getSelection()?.isCollapsed
     }
     function shortcuts(event: KeyboardEvent) {
@@ -212,8 +215,6 @@ export default function Stream() {
       window.removeEventListener('pagehide', leave)
       window.removeEventListener('pageshow', restore)
       layout?.destroy()
-      historyView?.view.destroy()
-      reader.current = null
       window.removeEventListener('paste', paste, true)
       drafts?.flush()
       api?.close()
@@ -247,7 +248,7 @@ export default function Stream() {
   return <main>
     {tree}
     <section className="canvas">
-      <div className="editor-host history" ref={host} />
+      <History host={host} rows={lines} actions={actions} />
       <div className="composer" data-mode={mode} ref={bubble}
         onClick={e => { if (e.target === e.currentTarget) editor.current?.view.focus() }}>
         <div className="editor-host writer" ref={writer}/>
