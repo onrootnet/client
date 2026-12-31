@@ -194,25 +194,42 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   .history [data-line]::before { left: 0; right: auto; }
   :where([data-pointer]) .history [data-start-time]:hover::after { right: 0; left: auto; }
 }
+/* Share the history column. The paper extends into the gutters, not the text. */
 .composer {
-  position: absolute; inset-inline: 0; margin-inline: auto; bottom: var(--bottom);
-  width: min(640px, 100% - 36px); padding: 18px 16px 18px 20px;
-  display: flex; align-items: end; gap: 14px; cursor: text;
-  background: #f8f8f6; border: 1px solid #e8e8e3; border-radius: 22px;
-  box-shadow: 0 2px 5px #29291803; transition: bottom 160ms ease-out, border-color 160ms;
+  --inset: min(20px, var(--gutter) - 8px);
+  --column: min(640px, 100% - var(--scrollbar, 0px) - 2 * var(--gutter));
+  position: absolute; inset-inline: 0 var(--scrollbar, 0px); margin-inline: auto; bottom: var(--bottom);
+  width: calc(var(--column) + 2 * var(--inset)); padding: 20px var(--inset); cursor: text;
+  background: #fafaf8; box-shadow: inset 0 0 0 1px #efefeb; border-radius: 18px;
+  transition: bottom 160ms ease-out, background-color 160ms, box-shadow 160ms, color 160ms;
 }
 .composer:has(.writer:empty) { visibility: hidden; }
-.composer:focus-within { border-color: #dfdfd8; }
-.writer { flex: 1; min-width: 0; height: auto; align-self: center; }
+.composer:focus-within { box-shadow: inset 0 0 0 1px #eaeae5; }
+.composer[data-mode=message] {
+  background: #eff6ff; box-shadow: inset 0 0 0 1px #d8e9fb; color: #205183;
+}
+.writer { height: auto; font-weight: 440; }
+.composer[data-mode=message] .writer { margin-inline-end: 48px; --user-ink: #125da6; }
 .writer > .cm-editor { height: auto; }
 .writer > .cm-editor > .cm-scroller {
   max-height: max(24px, calc(60dvh - 80px)); mask-image: none; scrollbar-gutter: auto; overscroll-behavior: contain;
 }
 .writer > .cm-editor > .cm-scroller > .cm-content { flex: auto; padding: 0; }
 .writer > .cm-editor > .cm-scroller > .cm-content > .cm-line { padding: 0; }
-.submit { flex: none; width: 34px; height: 34px; background: #292b26; color: white; border-radius: 50%; display: grid; place-items: center; padding: 0; }
-:where([data-pointer]) .submit:enabled:hover { background: #111; color: white; }
-.submit:disabled { background: #e8e8e3; color: #a7a8a0; cursor: default; }
+.submit { display: none; }
+.composer[data-mode=message] .submit {
+  position: absolute; right: max(6px, var(--inset) - 7px); bottom: 9px;
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%;
+  background: radial-gradient(circle, #d8eaff 56%, transparent 58%); color: #165fae;
+}
+.composer[data-mode=message] .submit:is(:hover, :focus-visible) {
+  background: radial-gradient(circle, #c7e1ff 56%, transparent 58%); color: #0d4d94;
+}
+@media (any-pointer: coarse) {
+  .composer[data-mode=thought] .submit {
+    display: block; margin: 2px 0 -14px auto; min-height: 44px; min-width: 56px; color: #60625b;
+  }
+}
 
 .corner {
   position: fixed; z-index: 10; top: 10px; left: 12px; display: flex; align-items: center; gap: 7px;
@@ -251,7 +268,6 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   main:has(.tree) .corner { max-width: min(216px, 90vw - 24px); }
 }
 @media (max-width: 540px) {
-  .composer { width: calc(100% - 24px); padding: 14px 12px 14px 16px; }
   .agent-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
   .pane.attention { border-top: var(--divider); }
 }

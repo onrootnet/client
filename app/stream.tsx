@@ -33,7 +33,7 @@ export default function Stream() {
   const [collecting, setCollecting] = useState(false)
   const [uploads, setUploads] = useState(0)
   const [notice, setNotice] = useState('')
-  const [empty, setEmpty] = useState(true)
+  const [mode, setMode] = useState<'empty' | 'thought' | 'message'>('empty')
   const [preview, setPreview] = useState<{ target: string; rows: Experience[] }>()
   const error = (cause: unknown) => setNotice(cause instanceof Error ? cause.message : String(cause))
 
@@ -136,8 +136,12 @@ export default function Stream() {
       }
       setSettings(config.settings)
       drafts = draftStore(api, report)
+      function classify(text: string) {
+        if (!text.trim()) return setMode('empty')
+        setMode(submission(text, config.settings).recipients.length ? 'message' : 'thought')
+      }
       const handlers: Parameters<typeof makeEditor>[3] = {
-        draft(text) { drafts!.change(text); setEmpty(!text.trim()) },
+        draft(text) { drafts!.change(text); classify(text) },
         ranges: text => api.ranges(text),
         assetURL: name => api.assetURL(name),
         link,
@@ -149,7 +153,7 @@ export default function Stream() {
       reader.current = historyView
       cm = makeEditor(writer.current!, drafts.initial, config.settings, handlers)
       editor.current = cm
-      setEmpty(!drafts.initial.trim())
+      classify(drafts.initial)
       send.current = () => {
         const text = plain(cm!.view.state.doc.toString())
         if (text.trim() && !cm!.view.composing) handlers.submit(text)
@@ -251,12 +255,15 @@ export default function Stream() {
     {tree}
     <section className="canvas">
       <div className="editor-host history" ref={host} />
-      <div className="composer" ref={bubble}
+      <div className="composer" data-mode={mode} ref={bubble}
         onClick={e => { if (e.target === e.currentTarget) editor.current?.view.focus() }}>
         <div className="editor-host writer" ref={writer}/>
-        <button className="submit" aria-label="submit thought" disabled={empty} onMouseDown={e => e.preventDefault()} onClick={() => send.current()}>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4m-5 5 5-5 5 5"/></svg>
-        </button>
+        {mode !== 'empty' && <button className="submit" aria-label={mode === 'message' ? 'send message' : 'save thought'}
+          onMouseDown={e => e.preventDefault()} onClick={() => send.current()}>
+          {mode === 'message' ?
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4m-5 5 5-5 5 5"/></svg> :
+            'save'}
+        </button>}
       </div>
     </section>
     {!settings && <div className="opening">{notice || 'opening your stream…'}</div>}

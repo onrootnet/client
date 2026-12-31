@@ -34,6 +34,8 @@ export function canvas(view: EditorView, bubble: HTMLElement, earlier: () => voi
     frame = requestAnimationFrame(() => { if (following) pin() })
   }
   function resize() {
+    // Center the writer on the reading area, excluding classic scrollbars.
+    host.style.setProperty('--scrollbar', (box.offsetWidth - box.clientWidth) + 'px')
     host.style.setProperty('--draft-height', bubble.offsetHeight + 'px')
     if (following) pin()
     else position()
