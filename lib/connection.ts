@@ -107,7 +107,7 @@ export class Connection {
             this.entries.set(index, row)
             needActivity = false
           }
-          if (needInbox && m.source === inbox?.event) {
+          if (needInbox && (m.event ?? m.source) === inbox?.event) {
             this.entries.set(index, row)
             needInbox = false
           }

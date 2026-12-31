@@ -176,9 +176,9 @@ export function project(entries: Experience[], owner: string, settings: Settings
         const name = m.author?.replace(/^@/, '')
         const aliases = settings.messaging.aliases
         const author = name && Object.hasOwn(aliases, name) ? aliases[name] : m.author
-        lines.push(row('received', m.message ?? describe(content), ref?.address ?? author ?? m.source))
+        lines.push(row('received', m.message ?? describe(content), m.from ?? ref?.address ?? author ?? m.source))
       }
-    } else if (m.function === 'emit' && settings.inbox && m.source === settings.inbox.event) {
+    } else if (m.function === 'emit' && settings.inbox && (m.event ?? m.source) === settings.inbox.event) {
       if (id <= completed) continue
       ready = id
       count = Number.isSafeInteger(content?.count) && content.count >= 0 ? content.count : count + 1

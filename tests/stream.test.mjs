@@ -75,6 +75,19 @@ test('receipts use the original action address and incoming messages always rema
   assert.equal(failed[1].text,'@π — permission denied')
 })
 
+test('tool deliveries identify the sender and inbox event independently of the invoking call', () => {
+  const source = lineAddress(owner, 1)
+  const message = observation(2,'message',source,'delivered')
+  message.metadata.from = '@other/@sender'
+  message.metadata.to = owner
+  const ready = observation(3,'emit',source,{count:3})
+  ready.metadata.event = '@other/@sender/events/ready'
+  const inbox = {event:ready.metadata.event,tool:'@other/@sender/tools/deliver'}
+  const {lines,count} = project([message,ready],owner,{...settings,inbox})
+  assert.deepEqual(lines.map(line=>[line.kind,line.author]),[['received','@other/@sender']])
+  assert.equal(count,3)
+})
+
 test('activity and pending inbox deliveries are independent, including reordered results', () => {
   const settings = { ...defaults(owner), inbox: {event:owner+'/@inbox/events/ready',tool:owner+'/@inbox/tools/deliver'} }
   const render = entries => project(entries, owner, settings)

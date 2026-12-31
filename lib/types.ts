@@ -12,7 +12,7 @@ export type Experience = {
   content: any
   resolved?: unknown
   metadata: {
-    timestamp: string; function?: string; source?: string; to?: string; failed?: boolean; rejected?: boolean
+    timestamp: string; function?: string; source?: string; from?: string; event?: string; to?: string; failed?: boolean; rejected?: boolean
     author?: string; message?: string; asset?: {name: string; path: string}; redacted?: boolean; interrupted?: boolean
   }
 }
