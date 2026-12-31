@@ -4,7 +4,6 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; font-optical-sizing: auto; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
 body { font-size: 15px; font-weight: 460; line-height: calc(20 / 14); letter-spacing: -0.0064343em; }
 small, pre, code, h2 { font-size: inherit; }
-.cm-editor .cm-panels * { font-size: inherit !important; }
 button, input, textarea, select { font: inherit; letter-spacing: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; padding: 4px 8px; border-radius: 5px; }
 :where([data-pointer]) button:hover { color: #111; background: #eeeee8; }
@@ -17,9 +16,6 @@ main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); gri
 .editor-host > .cm-editor > .cm-scroller > .cm-content { margin-inline: auto; flex: 0 1 714px; min-width: 0; padding: 80px 82px var(--tail-room, 0px); }
 .editor-host > .cm-editor > .cm-scroller > .cm-content > .cm-line { padding: 0 0 var(--space-related); }
 .cm-activeLine { background: transparent; }
-.cm-panels { background: var(--paper) !important; border-color: var(--line) !important; }
-.history .cm-panels-top { padding-top: 48px; }
-.cm-search input { background: #fff; border: 1px solid var(--line); padding: 5px; }
 .line-block { padding-bottom: var(--space-related); }
 .asset-block { white-space: normal; overflow-wrap: anywhere; }
 .asset-block :is(img, video, audio) { display: block; max-width: 100%; max-height: 65vh; border-radius: 8px; }

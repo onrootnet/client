@@ -1,6 +1,5 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { openSearchPanel } from '@codemirror/search'
 import { Tree } from './tree'
 import { canvas } from '../lib/canvas'
 import { draftStore } from '../lib/draft'
@@ -173,12 +172,6 @@ export default function Stream() {
     }
     function shortcuts(event: KeyboardEvent) {
       if (!cm || event.isComposing || event.keyCode === 229 || cm.view.composing || dialog.current?.open) return
-      if (cm.view.hasFocus && historyView && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
-        event.preventDefault()
-        event.stopPropagation()
-        openSearchPanel(historyView.view)
-        return
-      }
       if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === 'p') {
         const button = document.querySelector<HTMLButtonElement>('button.inbox')
         if (button && !button.disabled) { event.preventDefault(); if (!event.repeat) button.click() }

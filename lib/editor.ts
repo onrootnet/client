@@ -1,7 +1,6 @@
 import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { search, searchKeymap } from '@codemirror/search'
 import { protectLines, selectionRange } from './line-rules'
 import { selectCurrentLine } from './line-selection'
 import { lineClock } from './line-clock'
@@ -142,7 +141,7 @@ class Bubble extends WidgetType {
 type DisplayHandlers = Pick<Handlers, 'link'> & Partial<Pick<Handlers, 'assetURL' | 'ranges'>> & { days?: boolean }
 
 // Both the writable stream and read-only panes use these exact decorations,
-// widgets, text links and search controls. Only the writer has a draft.
+// widgets and text links. Only the writer has a draft.
 function streamLayout(readRows: () => Line[], settings: Settings, handlers: DisplayHandlers) {
   function blocks(state: EditorState) {
     const rows = readRows()
@@ -220,7 +219,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
     ]
   })
   return [
-    widgets, marks, EditorView.lineWrapping, search({ top: true }),
+    widgets, marks, EditorView.lineWrapping,
     EditorView.clipboardOutputFilter.of(plain),
     EditorView.domEventHandlers({
       keydown(event) {
@@ -298,8 +297,7 @@ export function makeReader(parent: HTMLElement, label: string, settings: Setting
         const range = selectionRange(cm.state.doc, from, to)
         if (range) writer.copy(rows[range.first - 1].id, rows[range.last - 1].id)
         return true
-      } },
-      ...searchKeymap
+      } }
     ])
   ] })
   function apply(next: Line[], prepend: boolean) {
@@ -370,7 +368,7 @@ export function makeEditor(parent: HTMLElement, draft: string, settings: Setting
           if (line.text.trim()) handlers.submit(plain(line.text))
           return true
         } },
-        ...defaultKeymap, ...historyKeymap, ...searchKeymap
+        ...defaultKeymap, ...historyKeymap
       ]),
       EditorView.updateListener.of(update => {
         if (!update.transactions.length || update.transactions.every(tr => tr.isUserEvent('stream.remote'))) return

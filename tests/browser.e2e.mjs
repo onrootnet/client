@@ -181,15 +181,15 @@ test('browser writes, paginates, protects history and receives live messages thr
     await paste('not inserted')
     await expect(draft).toHaveText('hello pasted')
     await expect.poll(()=>page.evaluate(()=>getSelection().toString())).toContain('saved thought')
-    await writer.focus()
-    await page.keyboard.press('Meta+f')
-    const search=page.locator('.history .cm-search input').first()
-    await expect(search).toBeFocused()
-    await page.keyboard.type('saved')
-    await expect(search).toHaveValue('saved')
-    await expect(draft).toHaveText('hello pasted')
-    await page.keyboard.press('Escape')
-    await expect(search).toHaveCount(0)
+    for (const surface of [cm,writer]) {
+      await surface.focus()
+      await expect(surface).toBeFocused()
+      for (const shortcut of ['Meta+f','Control+f']) {
+        await page.keyboard.press(shortcut)
+        await expect(page.locator('.cm-search, .cm-panels')).toHaveCount(0)
+        await expect(draft).toHaveText('hello pasted')
+      }
+    }
     await writer.focus()
     await page.keyboard.press('Meta+a')
     await page.keyboard.press('Backspace')
