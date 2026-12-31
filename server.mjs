@@ -76,7 +76,7 @@ export async function connect(directory) {
     writeFileSync(config, JSON.stringify(defaults(address), null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   }
   const assetKey = randomBytes(32).toString('base64url')
-  const routes = new Set(['GET /api/session', 'GET /api/stream', 'GET /api/read', 'GET /api/events', 'POST /api/events', 'GET /api/resolve',
+  const routes = new Set(['GET /api/tree', 'GET /api/session', 'GET /api/stream', 'GET /api/read', 'GET /api/events', 'POST /api/events', 'GET /api/resolve',
     'POST /api/action', 'POST /api/thought', 'POST /api/asset'])
   async function handle(req, res) {
     res.setHeader('cache-control', 'no-store')

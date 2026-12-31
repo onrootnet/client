@@ -1,9 +1,9 @@
-import { EditorState, StateEffect, StateField, Transaction, Text } from '@codemirror/state'
+import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { search, searchKeymap } from '@codemirror/search'
 import { protectLines, selectionRange } from './line-rules'
-import { guardStreamSelection, selectCurrentLine } from './line-selection'
+import { selectCurrentLine } from './line-selection'
 import { lineClock } from './line-clock'
 import { actionBlock } from './action-json'
 import { linkSpans, messageBody } from './chat-format'
@@ -21,7 +21,6 @@ type Handlers = {
   copy(first: number, last: number): void
   link(href: string): void
   assetURL(name: string): Promise<string>
-  scroll(): void
 }
 
 function el(tag: string, className: string, text = '') {
@@ -235,6 +234,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
         // potentially before the native scroll event. Preserve the position
         // after user input across that synchronous layout pass only.
         const box = view.scrollDOM
+        if (box.scrollHeight - box.clientHeight - box.scrollTop < 2) return
         const y = box.scrollTop + box.clientHeight / 2 - view.documentPadding.top
         const block = view.viewportLineBlocks.find(b => b.top <= y && b.bottom >= y)
         if (!block) return
@@ -284,26 +284,38 @@ function restoreHistory(view: EditorView, pos: number, offset: number) {
   restorePosition(view, pos, offset)
 }
 
-export function makeReader(parent: HTMLElement, label: string, settings: Settings, link: Handlers['link']) {
+export function makeReader(parent: HTMLElement, label: string, settings: Settings, link: Handlers['link'], writer?: Handlers) {
   let rows: Line[] = []
   const view = new EditorView({ parent, extensions: [
-    streamLayout(() => rows, settings, { link, days: label === 'stream' }),
+    streamLayout(() => rows, settings, { link, assetURL: writer?.assetURL, days: label === 'stream' }),
     EditorState.readOnly.of(true), EditorView.editable.of(false),
     EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
-    keymap.of(searchKeymap)
+    keymap.of([
+      { key: 'Mod-a', run: selectCurrentLine },
+      { key: 'Mod-Shift-c', run(cm) {
+        if (!writer || !rows.length) return false
+        const { from, to } = cm.state.selection.main
+        const range = selectionRange(cm.state.doc, from, to)
+        if (range) writer.copy(rows[range.first - 1].id, rows[range.last - 1].id)
+        return true
+      } },
+      ...searchKeymap
+    ])
   ] })
   function apply(next: Line[], prepend: boolean) {
     const box = view.scrollDOM
     const follow = !rows.length || box.scrollHeight - box.scrollTop - box.clientHeight < 12
-    const anchor = prepend ? readingPosition(view) : undefined
+    const anchor = prepend || (writer && !follow) ? readingPosition(view) : undefined
     const before = view.state.doc.toString()
-    const after = next.map(row => row.text || '\u200b').join('\n')
+    let after = next.map(row => row.text || '\u200b').join('\n')
+    // A terminal boundary keeps the last experience selectable like any other.
+    if (writer && next.length) after += '\n'
     const unchanged = rows.length === next.length && rows.every((row, i) => sameLine(row, next[i]))
     rows = next
     if (unchanged) return
     const tr = view.state.update({ changes: snapshotEdit(before, after), effects: refresh.of(), annotations: remote })
     view.update([tr])
-    if (follow && !prepend) {
+    if (!writer && follow && !prepend) {
       box.scrollTop = box.scrollHeight
       view.requestMeasure({
         read: () => box.scrollHeight,
@@ -312,15 +324,23 @@ export function makeReader(parent: HTMLElement, label: string, settings: Setting
     }
     if (anchor) restoreHistory(view, tr.changes.mapPos(anchor.pos, 1), anchor.offset)
   }
-  return { view, apply }
+  return { view, apply,
+    jump(first: number, last: number) {
+      const a = rows.findIndex(row => row.id === first), b = rows.findIndex(row => row.id === last)
+      if (a < 0 || b < 0) return false
+      const doc = view.state.doc, start = doc.line(a + 1), finish = doc.line(b + 1)
+      view.dispatch({ selection: { anchor: finish.to, head: start.from },
+        effects: EditorView.scrollIntoView(start.from, { y: 'center' }) })
+      view.focus()
+      return true
+    }
+  }
 }
 
-export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, settings: Settings, handlers: Handlers) {
-  let rows = initial
-  const textOf = (row: Line) => row.kind === 'received' ? row.text || '\u200b' : row.text
-  const historyText = () => rows.map(textOf).concat('').join('\n')
+export function makeEditor(parent: HTMLElement, draft: string, settings: Settings, handlers: Handlers) {
+  const rows: Line[] = []
   const view = new EditorView({ parent, state: EditorState.create({
-    doc: historyText() + soft(draft),
+    doc: soft(draft),
     extensions: [
       // Expand a bare @ as soon as the space is typed, including pasted text.
       EditorState.transactionFilter.of(tr => {
@@ -338,37 +358,21 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
         })
         return changes.length ? [tr, { changes, sequential: true }] : tr
       }),
-      streamLayout(() => rows, settings, handlers), protectLines, guardStreamSelection, history(),
-      EditorView.contentAttributes.of({ 'aria-label': 'stream', spellcheck: 'true', autocapitalize: 'sentences' }),
+      streamLayout(() => rows, settings, handlers), protectLines, history(),
+      EditorView.contentAttributes.of({ 'aria-label': 'draft', spellcheck: 'true', autocapitalize: 'sentences' }),
       EditorView.clipboardInputFilter.of(soft),
-      EditorView.domEventHandlers({ scroll: handlers.scroll }),
       keymap.of([
         { key: 'Mod-a', run: selectCurrentLine },
-        { key: 'Shift-Enter', run(cm) { cm.dispatch(cm.state.replaceSelection('\u2028')); return true } },
+        { key: 'Shift-Enter', run(cm) { cm.dispatch({ ...cm.state.replaceSelection('\u2028'), scrollIntoView: true }); return true } },
         { key: 'Enter', run(cm) {
           if (cm.composing) return false
           const line = cm.state.doc.lineAt(cm.state.selection.main.head)
-          const row = rows[line.number - 1]
-          if (row) {
-            // Return to a visible draft without pulling readers out of history.
-            const end = cm.state.doc.length
-            const caret = cm.coordsAtPos(end), box = cm.scrollDOM.getBoundingClientRect()
-            if (caret && caret.top >= box.top && caret.bottom <= box.bottom) {
-              cm.dispatch({ selection: { anchor: end } })
-            }
-          } else if (line.text.trim()) handlers.submit(plain(line.text))
-          return true
-        } },
-        { key: 'Mod-Shift-c', run(cm) {
-          const { from, to } = cm.state.selection.main
-          const range = selectionRange(cm.state.doc, from, to)
-          if (range) handlers.copy(rows[range.first - 1].id, rows[range.last - 1].id)
+          if (line.text.trim()) handlers.submit(plain(line.text))
           return true
         } },
         ...defaultKeymap, ...historyKeymap, ...searchKeymap
       ]),
       EditorView.updateListener.of(update => {
-        if (update.geometryChanged || update.docChanged || update.viewportChanged) handlers.scroll()
         if (!update.transactions.length || update.transactions.every(tr => tr.isUserEvent('stream.remote'))) return
         const doc = update.state.doc
         if (update.docChanged) handlers.draft(plain(doc.line(doc.lines).text))
@@ -384,44 +388,9 @@ export function makeEditor(parent: HTMLElement, initial: Line[], draft: string, 
     handlers.draft(text)
   }
 
-  // Map both the selection and the reading position by permanent stream index.
-  function apply(next: Line[], prepend: boolean) {
-    if (rows.length === next.length && rows.every((row, i) => sameLine(row, next[i]))) {
-      // Hidden entries move the endpoint even when no visible row changes.
-      const { doc } = view.state
-      if (doc.line(doc.lines).text.includes('^')) view.dispatch({ effects: refresh.of(), annotations: remote })
-      return
-    }
-    const anchor = prepend ? readingPosition(view) : undefined
-    const { doc, selection } = view.state, old = rows
-    rows = next
-    // Diff only history. A new row may share the draft's prefix, but undo
-    // must still track the draft, never the newly committed text.
-    const draft = doc.line(doc.lines)
-    const before = doc.sliceString(0, draft.from), after = historyText()
-    const value = after + draft.text
-    const text = Text.of(value.split('\n'))
-    const positions = new Map(rows.map((row, i) => [row.id, i + 1]))
-    function map(pos: number) {
-      const prev = doc.lineAt(pos), row = old[prev.number - 1]
-      const line = text.line(row ? positions.get(row.id) ?? text.lines : text.lines)
-      return Math.min(line.to, line.from + pos - prev.from)
-    }
-    view.dispatch({ changes: after === before ? undefined : snapshotEdit(before, after),
-      selection: { anchor: map(selection.main.anchor), head: map(selection.main.head) },
-      effects: refresh.of(), annotations: remote })
-    if (anchor) restoreHistory(view, map(anchor.pos), anchor.offset)
-  }
-  return {
-    view, apply, replaceDraft,
-    jump(first: number, last: number) {
-      const a = rows.findIndex(row => row.id === first), b = rows.findIndex(row => row.id === last)
-      if (a < 0 || b < 0) return false
-      const doc = view.state.doc, start = doc.line(a + 1), finish = doc.line(b + 1)
-      view.dispatch({ selection: { anchor: finish.to, head: start.from },
-        effects: EditorView.scrollIntoView(start.from, { y: 'center' }) })
-      view.focus()
-      return true
+  return { view, replaceDraft,
+    refreshRanges() {
+      if (view.state.doc.toString().includes('^')) view.dispatch({ effects: refresh.of(), annotations: remote })
     }
   }
 }

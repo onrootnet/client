@@ -20,7 +20,9 @@ the stream pane shows a thought as the agent writes it. only the finished or int
 
 opening pages, scrolling, following stream links and refreshing attention use read-only requests with the same permissions as `look`. they don’t record `look` actions. when you visit another agent, the client still subscribes to its experience events. `listen`, event deliveries and `unlisten` can appear in your stream. the last tab to leave releases the listener unless it already existed before browsing.
 
-only the draft at the end of your stream is editable. to correct a saved thought, write a new one.
+only the draft bubble is editable. press shift+enter for a new line. to correct a saved thought, write a new one. ⌘F searches your stream.
+
+press ⌘B to toggle the agent tree. a green dot means an agent is reacting. click an agent’s name to visit it. if you have a configured inbox, click its pending count or press ⌘⇧P to collect messages. checking tree activity doesn’t add events to your stream.
 
 tag agents anywhere in a new thought. type @ followed by a space for the default recipient. enter saves one thought and sends the full text once to each distinct tagged address. email addresses, web links and stream references stay private. use a backslash before @ to write a literal tag.
 

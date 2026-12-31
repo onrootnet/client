@@ -33,7 +33,7 @@ export class Connection {
     const res = await fetch('/api/' + path, {
       method: path === 'draft' ? 'PUT' : body === undefined ? 'GET' : 'POST',
       headers, body, cache: 'no-store',
-      ...(path === 'draft' ? { keepalive: true } : { signal: this.controller.signal })
+      ...(path === 'draft' ? { keepalive: typeof body === 'string' && new Blob([body]).size <= 65536 } : { signal: this.controller.signal })
     })
     const result = await res.json()
     if (res.status === 409 && path.startsWith('thought?')) throw new IndexConflict(result.error)
@@ -186,11 +186,12 @@ export class Connection {
     this.render()
   }
 
-  submit(text: string, recipients: string[]) {
+  submit(text: string, recipients: string[], saved: (index: number) => void) {
     return this.run(async () => {
       let thought = text
       if (!this.ranges(text).length) {
-        await this.request('thought', thought)
+        const { index } = await this.request('thought', thought)
+        saved(index)
       } else {
         // Only retry a confirmed conflict: no thought was appended.
         for (let attempt = 1; ; attempt++) {
@@ -199,6 +200,7 @@ export class Connection {
           const expected = this.cursor + 1
           try {
             const { index } = await this.request('thought?expectedIndex=' + expected, thought)
+            saved(index)
             if (index !== expected) return 'thought saved with a stale range. skipped delivery. update the agent runtime.'
             break
           } catch (cause) {

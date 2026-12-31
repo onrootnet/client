@@ -1,34 +1,16 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { EditorView } from '@codemirror/view'
+import { openSearchPanel } from '@codemirror/search'
+import { Tree } from './tree'
+import { canvas } from '../lib/canvas'
+import { draftStore } from '../lib/draft'
 import { Connection } from '../lib/connection'
-import { makeEditor } from '../lib/editor'
-import { agentAddress, lineAddress, parseReference, plain, shortAddress, submission, describe, type project } from '../lib/stream'
-import { Address, AgentPanes } from './agent-page'
+import { makeEditor, makeReader } from '../lib/editor'
+import { agentAddress, lineAddress, parseReference, plain, soft, shortAddress, submission, describe, type project } from '../lib/stream'
+import { AgentPanes } from './agent-page'
 import type { AgentPage, Experience, Settings } from '../lib/types'
 
 const idle = { active: false, count: 0, failure: null as string | null }
-
-function draftVisible(view: EditorView, last = view.lineBlockAt(view.state.doc.length)) {
-  const bounds = view.scrollDOM.getBoundingClientRect(), top = view.documentTop
-  return top + last.top < bounds.bottom && top + last.bottom > bounds.top
-}
-
-// CodeMirror remeasures offscreen lines as they enter the viewport.
-// Anchor to the draft position instead of an estimated scroll height.
-function scrollToLatest(view: EditorView, focus = false) {
-  const end = view.state.doc.length
-  view.dispatch({
-    selection: focus ? { anchor: end } : undefined,
-    effects: EditorView.scrollIntoView(end, { y: 'start', yMargin: 48 })
-  })
-  if (focus) {
-    // Finish the jump before focusing so the offscreen draft guard doesn't
-    // release focus while the scroll target is still pending.
-    view.coordsAtPos(end)
-    view.focus()
-  }
-}
 
 export default function Stream() {
   const [address] = useState(() => {
@@ -38,7 +20,10 @@ export default function Stream() {
   const [page, setPage] = useState<AgentPage>()
   const [visiting, setVisiting] = useState(false)
   const host = useRef<HTMLDivElement>(null)
-  const inbox = useRef<HTMLButtonElement>(null)
+  const bubble = useRef<HTMLDivElement>(null)
+  const writer = useRef<HTMLDivElement>(null)
+  const reader = useRef<ReturnType<typeof makeReader> | null>(null)
+  const send = useRef<() => void>(() => {})
   const dialog = useRef<HTMLDialogElement>(null)
   const editor = useRef<ReturnType<typeof makeEditor> | null>(null)
   const connection = useRef<Connection | null>(null)
@@ -48,7 +33,7 @@ export default function Stream() {
   const [collecting, setCollecting] = useState(false)
   const [uploads, setUploads] = useState(0)
   const [notice, setNotice] = useState('')
-  const [away, setAway] = useState(false)
+  const [empty, setEmpty] = useState(true)
   const [preview, setPreview] = useState<{ target: string; rows: Experience[] }>()
   const error = (cause: unknown) => setNotice(cause instanceof Error ? cause.message : String(cause))
 
@@ -62,80 +47,54 @@ export default function Stream() {
     if (!api) return
     void api.reference(target).then(rows => {
       if (connection.current !== api) return
-      if (ref.address === api.config.address && editor.current?.jump(ref.first, ref.last)) return
+      if (ref.address === api.config.address && reader.current?.jump(ref.first, ref.last)) return
       setPreview({ target, rows })
       dialog.current?.showModal()
     }).catch(cause => { if (connection.current === api) setNotice(cause.message) })
   }, [])
 
   useEffect(() => {
-    let alive = true, opening = true, loading = false, frame = 0, followingDrop = false
-    let api: Connection, cm: ReturnType<typeof makeEditor> | undefined
+    let alive = true, loading = false
+    let cm: ReturnType<typeof makeEditor> | undefined
+    let historyView: ReturnType<typeof makeReader> | undefined
+    let layout: ReturnType<typeof canvas> | undefined
+    let drafts: ReturnType<typeof draftStore> | undefined
     let current: ReturnType<typeof project> = { lines: [], ...idle }
-    let timer: ReturnType<typeof setTimeout> | undefined, draft: string | undefined
+    const submitted = new Set<number>()
+    const api = new Connection(update)
     const report = (cause: unknown) => { if (alive) error(cause) }
     history.scrollRestoration = 'manual'
 
-    function writeDraft() {
-      clearTimeout(timer)
-      if (draft === undefined) return
-      void api.saveDraft(draft).catch(report)
-      draft = undefined
+    function earlier() {
+      if (loading || !api.hasPrevious) return
+      loading = true
+      void api.previous().then(() => {
+        loading = false
+        if (alive) layout?.position()
+      }, cause => { loading = false; report(cause) })
     }
-    function changeDraft(text: string) {
-      void api.previewDraft(text).catch(report)
-      clearTimeout(timer)
-      draft = text
-      timer = setTimeout(writeDraft, 120)
-    }
-    function measure() {
-      frame = 0
-      if (!cm || !alive) return
-      const view = cm.view, box = view.scrollDOM
-      const last = view.lineBlockAt(view.state.doc.length)
-      const room = Math.max(0, box.clientHeight - last.height - 48)
-      view.dom.style.setProperty('--tail-room', room + 'px')
-      if (followingDrop && view.state.selection.main.head === view.state.doc.length) {
-        const overflow = view.documentTop + last.bottom - box.getBoundingClientRect().bottom + 40
-        if (overflow > 1) box.scrollTop += overflow
-      }
-      const outside = !draftVisible(view, last)
-      setAway(outside)
-      // Typing into a focused, offscreen draft makes the browser reveal it.
-      const { doc, selection } = view.state
-      if (!opening && !followingDrop && outside && view.hasFocus && !view.composing && selection.main.empty &&
-          selection.main.head >= doc.line(doc.lines).from) view.contentDOM.blur()
-      // Start fetching before a fast scroll hits the first loaded line.
-      const threshold = Math.max(120, Math.min(box.clientHeight, (box.scrollHeight - box.clientHeight) / 2))
-      if (!opening && !loading && api.hasPrevious && box.scrollTop < threshold) {
-        loading = true
-        const height = box.scrollHeight
-        void api.previous().then(() => {
-          if (height === box.scrollHeight) scroll()
-        }).catch(report).finally(() => { loading = false })
-      }
-    }
-    function scroll() { if (!frame && alive) frame = requestAnimationFrame(measure) }
-
     function update(next: ReturnType<typeof project>, prepend: boolean) {
       if (!alive) return
       current = next
       setStatus({ active: next.active, count: next.count, failure: next.failure })
-      if (cm) {
-        cm.apply(next.lines, prepend)
-        scroll()
-      }
+      if (!layout || !historyView) return
+      let animate = false
+      for (const line of next.lines) if (submitted.delete(line.id)) animate = true
+      layout.update(() => historyView!.apply(next.lines, prepend), animate)
+      cm?.refreshRanges()
     }
     async function submit(text: string) {
       const { thought, recipients } = submission(text, api.config.settings)
       cm!.replaceDraft('')
+      cm!.view.focus()
+      layout!.latest()
       try {
-        const warning = await api.submit(thought, recipients)
+        const warning = await api.submit(thought, recipients, index => submitted.add(index))
         if (warning) report(warning)
-        writeDraft()
+        drafts!.flush()
       } catch (cause) {
         if (!alive) return
-        const doc = cm!.view.state.doc, rest = plain(doc.line(doc.lines).text)
+        const rest = plain(cm!.view.state.doc.toString())
         cm!.replaceDraft(text + (rest ? '\n' + rest : ''))
         throw cause
       }
@@ -153,7 +112,7 @@ export default function Stream() {
       if (!cm) return
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
-      followingDrop = draftVisible(cm.view)
+      layout?.latest()
       const doc = cm.view.state.doc, text = plain(doc.line(doc.lines).text)
       if (text && !text.trim()) cm.replaceDraft('')
       const saved = text.trim() ? submit(text).then(() => true, cause => {
@@ -164,7 +123,6 @@ export default function Stream() {
       void api.upload(files, saved).catch(report).finally(() => setUploads(n => n - files.length))
     }
     async function start() {
-      api = new Connection(update)
       connection.current = api
       if (!agentAddress.test(address)) throw Error('invalid agent address')
       const config = await api.open(address)
@@ -177,73 +135,90 @@ export default function Stream() {
         return
       }
       setSettings(config.settings)
-      cm = makeEditor(host.current!, current.lines, config.draft || '', config.settings, {
-        scroll, draft: changeDraft,
+      drafts = draftStore(api, report)
+      const handlers: Parameters<typeof makeEditor>[3] = {
+        draft(text) { drafts!.change(text); setEmpty(!text.trim()) },
         ranges: text => api.ranges(text),
         assetURL: name => api.assetURL(name),
         link,
         copy: (first, last) => void navigator.clipboard.writeText(lineAddress(config.address, first, last)).catch(report),
         submit: text => void submit(text).catch(report)
-      })
-      editor.current = cm
-      void api.previewDraft(config.draft).catch(report)
-      const view = cm.view
-      view.dispatch({ selection: { anchor: view.state.doc.length } })
-      view.focus()
-      measure()
-      function settle() {
-        if (!alive || !opening) return
-        scrollToLatest(view)
-        scroll()
       }
-      settle()
-      void document.fonts.ready.then(() => requestAnimationFrame(settle))
+      historyView = makeReader(host.current!, 'stream', config.settings, link, handlers)
+      historyView.apply(current.lines, false)
+      reader.current = historyView
+      cm = makeEditor(writer.current!, drafts.initial, config.settings, handlers)
+      editor.current = cm
+      setEmpty(!drafts.initial.trim())
+      send.current = () => {
+        const text = plain(cm!.view.state.doc.toString())
+        if (text.trim() && !cm!.view.composing) handlers.submit(text)
+      }
+      const view = cm.view
+      view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true })
+      if (!matchMedia('(pointer: coarse)').matches) view.focus()
+      layout = canvas(historyView.view, bubble.current!, earlier)
+      layout.latest()
       void api.watch(setOnline).catch(report)
     }
-    const shortcuts = (event: KeyboardEvent) => {
-      if (!cm || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || !event.shiftKey || dialog.current?.open) return
-      const button = event.key === 'P' ? inbox.current : null
-      if (button && !button.disabled) { event.preventDefault(); if (!event.repeat) button.click() }
+    function canWrite(event: Event) {
+      const target = event.target
+      return cm && !cm.view.hasFocus && !dialog.current?.open && !event.defaultPrevented &&
+        target instanceof HTMLElement && !target.closest('a, button, input, textarea, select, summary, audio, video, [contenteditable=true], [role=textbox]:not(.history .cm-content)') &&
+        window.getSelection()?.isCollapsed
     }
-    // Media can grow after the last upload response. Keep the draft in view
-    // until the reader moves, including when the header reduces available room.
-    function loaded(event: Event) {
-      if (!(event.target instanceof HTMLElement) || !event.target.closest('.asset-block')) return
-      if (followingDrop) scroll()
+    function shortcuts(event: KeyboardEvent) {
+      if (!cm || event.isComposing || event.keyCode === 229 || cm.view.composing || dialog.current?.open) return
+      if (cm.view.hasFocus && historyView && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        event.stopPropagation()
+        openSearchPanel(historyView.view)
+        return
+      }
+      if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === 'p') {
+        const button = document.querySelector<HTMLButtonElement>('button.inbox')
+        if (button && !button.disabled) { event.preventDefault(); if (!event.repeat) button.click() }
+        return
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey || !canWrite(event)) return
+      if (event.key.length === 1 || event.key === 'Dead') cm.view.focus()
+      else if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); cm.view.focus() }
     }
-    function interact() { opening = false; followingDrop = false; scroll() }
-    const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
-    for (const event of events) window.addEventListener(event, interact, { capture: true, passive: true })
+    function paste(event: ClipboardEvent) {
+      if (!cm || cm.view.composing || !canWrite(event)) return
+      const text = event.clipboardData?.getData('text/plain')
+      if (!text) return
+      event.preventDefault()
+      cm.view.focus()
+      cm.view.dispatch({ ...cm.view.state.replaceSelection(soft(text)), userEvent: 'input.paste', scrollIntoView: true })
+    }
+    window.addEventListener('paste', paste, true)
     const pointer = () => document.documentElement.setAttribute('data-pointer', '')
     window.addEventListener('pointermove', pointer)
     window.addEventListener('dragover', drag, true)
     window.addEventListener('drop', drop, true)
-    window.addEventListener('load', loaded, true)
-    window.addEventListener('loadedmetadata', loaded, true)
     window.addEventListener('keydown', shortcuts, true)
     function leave() {
-      writeDraft()
+      drafts?.flush()
       api?.close()
     }
     function restore(event: PageTransitionEvent) { if (event.persisted) location.reload() }
     window.addEventListener('pagehide', leave)
     window.addEventListener('pageshow', restore)
-    window.addEventListener('resize', scroll)
     void start().catch(report)
     return () => {
       alive = false
-      for (const event of events) window.removeEventListener(event, interact, true)
       window.removeEventListener('pointermove', pointer)
       window.removeEventListener('dragover', drag, true)
       window.removeEventListener('drop', drop, true)
-      window.removeEventListener('load', loaded, true)
-      window.removeEventListener('loadedmetadata', loaded, true)
       window.removeEventListener('keydown', shortcuts, true)
       window.removeEventListener('pagehide', leave)
       window.removeEventListener('pageshow', restore)
-      window.removeEventListener('resize', scroll)
-      cancelAnimationFrame(frame)
-      writeDraft()
+      layout?.destroy()
+      historyView?.view.destroy()
+      reader.current = null
+      window.removeEventListener('paste', paste, true)
+      drafts?.flush()
       api?.close()
       cm?.view.destroy()
       editor.current = null
@@ -257,39 +232,34 @@ export default function Stream() {
       {preview?.rows.map(row => <p key={row.index}><small>{row.index}</small> {row.metadata.redacted ? '[redacted]' : describe(row.content)}</p>)}
     </dialog>
 
+  const tree = <Tree address={address} settings={settings} online={online} status={status} collecting={collecting}
+    collect={() => {
+      if (!settings?.inbox || collecting) return
+      setCollecting(true)
+      void connection.current!.action('call', { tool: settings.inbox.tool, input: {} }).catch(error).finally(() => setCollecting(false))
+    }}/>
   if (visiting) return <main>
+    {tree}
     {referenceDialog}
-    <Address address={address} />
     {page && settings ? <AgentPanes page={page} settings={settings} address={address} link={link}
       older={() => connection.current!.older(address).catch(error)} /> :
       <div className="opening">{notice || (online ? 'opening stream…' : 'offline')}</div>}
     {page && (notice || !online) && <div className="notice" role="status">{notice || 'offline'}</div>}
   </main>
 
-  const state = !online ? 'offline' : status.failure ? 'failed' : status.active ? 'active' : 'idle'
-  const label = !online ? 'offline' : status.failure ? settings?.activity + ' failed — ' + status.failure
-    : settings?.activity + (status.active ? ' is working' : ' is resting')
   return <main>
-    <Address address={address} />
-    <div className="editor-host" ref={host} />
+    {tree}
+    <section className="canvas">
+      <div className="editor-host history" ref={host} />
+      <div className="composer" ref={bubble}
+        onClick={e => { if (e.target === e.currentTarget) editor.current?.view.focus() }}>
+        <div className="editor-host writer" ref={writer}/>
+        <button className="submit" aria-label="submit thought" disabled={empty} onMouseDown={e => e.preventDefault()} onClick={() => send.current()}>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4m-5 5 5-5 5 5"/></svg>
+        </button>
+      </div>
+    </section>
     {!settings && <div className="opening">{notice || 'opening your stream…'}</div>}
-    {settings && <div className="pi-feed" data-state={state}>
-      {settings.inbox && <button type="button" ref={inbox} className="inbox" disabled={!online || !status.count || collecting}
-        aria-label={'inbox · ' + status.count + ' pending'} title="open inbox · shift+p" aria-keyshortcuts="Shift+P"
-        onMouseDown={e => e.preventDefault()} onClick={() => {
-          setCollecting(true)
-          void connection.current!.action('call', { tool: settings.inbox!.tool, input: {} }).catch(error).finally(() => setCollecting(false))
-        }}>
-        {status.count > 0 && <span className="pi-count">{status.count}</span>}
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3 13 6 5h12l3 8v6H3zM3 13h5l2 3h4l2-3h5"/>
-        </svg>
-      </button>}
-      {(settings.activity || !online) && <span className="pi-dot" role="status" title={label} aria-label={label}/>}
-    </div>}
-    {away && <button type="button" className="return-to-latest" aria-label="return to latest line"
-      onMouseDown={e => e.preventDefault()}
-      onClick={() => scrollToLatest(editor.current!.view, true)}>↓</button>}
     {uploads > 0 && !notice && <div className="notice" role="status">saving {uploads === 1 ? 'file' : 'files'}…</div>}
     {notice && settings && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="dismiss">×</button></div>}
     {referenceDialog}
