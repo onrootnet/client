@@ -1,5 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { linkSpans, receivedMessage, sameLine } from '../lib/chat-format'
+import { codeBlock } from '../lib/action-json'
 import { mediaType } from '../lib/assets.mjs'
 import { lineClock } from '../lib/line-clock'
 import { plain, shortAddress, tags } from '../lib/stream'
@@ -39,10 +40,24 @@ function Message({ row, settings }: { row: Line; settings: Settings }) {
   return <div className="block-frame"><div className="message-text" ref={body}/></div>
 }
 
+function Action({ text }: { text: string }) {
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    body.current!.replaceChildren(codeBlock(plain(text), true))
+  }, [text])
+  return <div ref={body}/>
+}
+
 function textLine(row: Line, settings: Settings) {
   const text = plain(row.text)
   const spans = [...tags(text, settings), ...linkSpans(text)].sort((a, b) => a.start - b.start)
   const parts = []
+  const to = row.recipient
+  if (to && !spans.some(span => 'to' in span && span.to === to)) {
+    const receipt = row.deliveries?.[to]
+    parts.push(<a key="to" className="recipient-tag" href={'/' + to} data-receipt={receipt}
+      title={to + ' · ' + receipt}>{shortAddress(to, settings.viewer)}</a>, ': ')
+  }
   let end = 0
   for (const span of spans) {
     parts.push(text.slice(end, span.start))
@@ -65,6 +80,12 @@ const Row = memo(function Row({ row, actions }: { row: Line; actions: HistoryAct
   const attrs = { 'data-line': row.id, 'data-start-time': lineClock(row).time }
   if (row.asset) return <section {...attrs} className="line-block asset-block">
     <Asset name={row.asset} actions={actions}/>
+  </section>
+  if (row.kind === 'action') return <section {...attrs} className="line-block action-block">
+    <Action text={row.text}/>
+  </section>
+  if (row.kind === 'sent') return <section {...attrs} className="line-block sent">
+    <div className="outgoing">{textLine(row, actions.settings)}</div>
   </section>
   if (row.kind === 'received') return <section {...attrs} className="line-block bubble-block assistant">
     <Message row={row} settings={actions.settings}/>

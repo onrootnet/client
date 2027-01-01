@@ -135,7 +135,10 @@ export default function Stream() {
         return
       }
       setSettings(config.settings)
-      drafts = draftStore(api, report)
+      // Offline autosaves must not overwrite a warning about an uncertain send.
+      drafts = draftStore(api, cause => {
+        if (alive) setNotice(current => current || (cause instanceof Error ? cause.message : String(cause)))
+      })
       function classify(text: string) {
         if (!text.trim()) return setMode('empty')
         setMode(submission(text, config.settings).recipients.length ? 'message' : 'thought')

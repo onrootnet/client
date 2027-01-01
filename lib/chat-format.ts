@@ -65,7 +65,7 @@ export function messageBody(text: string, settings: Settings) {
 
 export function sameLine(a: Line, b: Line) {
   return a.id === b.id && a.kind === b.kind && a.text === b.text && a.createdAt === b.createdAt &&
-    a.resolved === b.resolved && a.author === b.author && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
+    a.resolved === b.resolved && a.author === b.author && a.recipient === b.recipient && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
 }
 
 export function receivedMessage(row: Line, settings: Settings) {

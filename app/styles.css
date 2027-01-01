@@ -187,21 +187,22 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   .history [data-line]::before { left: 0; right: auto; }
   :where([data-pointer]) .history [data-start-time]:hover::after { right: 0; left: auto; }
 }
-/* Share the history column. The paper extends into the gutters, not the text. */
+/* The bubble, not its text, shares the history column. */
 .composer {
-  --inset: min(20px, var(--gutter) - 8px);
-  --column: min(640px, 100% - 2 * var(--gutter));
-  position: relative; margin-inline: auto; margin-top: -10px;
-  width: calc(var(--column) + 2 * var(--inset)); padding: 10px var(--inset) 20px; cursor: text;
-  color: #30312e; border-radius: 18px;
-  transition: background-color 160ms, box-shadow 160ms, color 160ms;
+  position: relative; margin-inline: auto; cursor: text; color: #30312e;
+  width: min(640px, 100% - 2 * var(--gutter)); border-radius: 18px;
+  transition: background-color 160ms, box-shadow 160ms, color 160ms, padding-inline-start 160ms;
 }
 .composer:has(.writer:empty) { visibility: hidden; }
-.composer[data-mode=message] {
+.composer[data-mode=message], .outgoing {
+  padding: 16px; border-radius: 18px; --user-ink: #125da6;
   background: #eff6ff; box-shadow: inset 0 0 0 1px #d8e9fb; color: #205183;
 }
+.outgoing { white-space: break-spaces; tab-size: 4; overflow-wrap: anywhere; }
+.outgoing a.recipient-tag[data-receipt] { font-weight: 620; }
+.outgoing a.recipient-tag:not([data-receipt]) { color: inherit; }
 .writer { height: auto; font-weight: 440; }
-.composer[data-mode=message] .writer { margin-inline-end: 48px; --user-ink: #125da6; }
+.composer[data-mode=message] .writer { margin-inline-end: 44px; --user-ink: #125da6; }
 .writer > .cm-editor { height: auto; }
 .writer > .cm-editor > .cm-scroller {
   overflow: visible; mask-image: none; scrollbar-gutter: auto;
@@ -210,7 +211,7 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 .writer > .cm-editor > .cm-scroller > .cm-content > .cm-line { padding: 0; }
 .submit { display: none; }
 .composer[data-mode=message] .submit {
-  position: absolute; right: max(6px, var(--inset) - 7px); bottom: 7px;
+  position: absolute; right: 5px; bottom: calc(16px + (1lh - 44px) / 2);
   display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%;
   background: radial-gradient(circle, #d8eaff 56%, transparent 58%); color: #165fae;
 }
@@ -218,9 +219,9 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   background: radial-gradient(circle, #c7e1ff 56%, transparent 58%); color: #0d4d94;
 }
 @media (any-pointer: coarse) {
-  .writing { padding-bottom: calc(26px + max(16px, env(safe-area-inset-bottom))); }
+  .writing { padding-bottom: calc(46px + max(16px, env(safe-area-inset-bottom))); }
   .composer[data-mode=thought] .submit {
-    display: block; position: absolute; top: calc(100% - 18px); right: var(--inset); min-height: 44px; min-width: 56px; color: #60625b;
+    display: block; position: absolute; top: calc(100% + 2px); right: 0; min-height: 44px; min-width: 56px; color: #60625b;
   }
 }
 

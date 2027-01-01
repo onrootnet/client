@@ -109,14 +109,13 @@ function detail(value: unknown): string {
   return Object.entries(value).map(([key, item]) => key + ' ' + detail(item)).join(' · ') || '{}'
 }
 
-// The client's own stream uses actions for receipts and inbox state only.
-// Model context always includes actions, even when it references that stream.
+// One line per experience. Model inputs retain the full action JSON.
 export function project(entries: Experience[], owner: string, settings: Settings, completed = -1, context = false) {
   const ownStream = !context && owner === settings.viewer
   const lines: Line[] = []
-  const sent = new Map<number, { deliveries: Line['deliveries']; to: string }>()
+  const sent = new Map<number, { action: Line; thought?: Line; to: string }>()
   // Historical edits changed the saved text but not the original delivery actions.
-  const edited = new Set(entries.filter(e => e.type === 'action' && !e.metadata.rejected &&
+  const edited = new Set(entries.filter(e => e.type === 'action' && !e.metadata.redacted && !e.metadata.rejected &&
     e.content.function === 'editExperience').map(e => e.content.args.index))
   let thought: Line | undefined
   const calls = new Map<number, number>()
@@ -128,7 +127,7 @@ export function project(entries: Experience[], owner: string, settings: Settings
     })
     if (m.redacted) {
       if (type === 'thought') thought = undefined
-      if (type !== 'action' || !ownStream) lines.push(row('detail', '[redacted]'))
+      lines.push(row('detail', '[redacted]'))
       continue
     }
     if (type === 'thought') {
@@ -140,20 +139,22 @@ export function project(entries: Experience[], owner: string, settings: Settings
     }
     if (type === 'action') {
       const { function: fn, args } = content
-      const action = !ownStream ? row('action',
-        JSON.stringify(content, null, 2).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')) : undefined
-      if (action) lines.push(action)
+      const action = ownStream && fn === 'message' ? row('sent', args.message) : row('action',
+        JSON.stringify(content, null, 2).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029'))
+      lines.push(action)
       if (fn === 'message') {
         const { message, to } = args
         const matches = thought && !thought.asset && !thought.deliveries?.[to] &&
           (thought.text === soft(message) || edited.has(thought.id)) &&
           tags(message, settings).some(tag => tag.to === to)
-        const line = matches && thought ? thought : action
-        if (line) {
-          line.deliveries ??= {}
-          line.deliveries[to] = m.rejected ? 'failed' : 'saved'
+        if (action.kind === 'sent') action.recipient = to
+        const status = m.rejected ? 'failed' : 'saved'
+        action.deliveries = { [to]: status }
+        if (matches && thought) {
+          thought.deliveries ??= {}
+          thought.deliveries[to] = status
         }
-        sent.set(id, { deliveries: line?.deliveries, to })
+        sent.set(id, { action, thought: matches ? thought : undefined, to })
       } else if (fn === 'call' && args.tool === settings.inbox?.tool) {
         calls.set(id, ready)
       }
@@ -161,25 +162,28 @@ export function project(entries: Experience[], owner: string, settings: Settings
     }
     const ref = parseReference(m.source ?? '')
     const source = ref?.address === owner ? ref.first : undefined
+    const receipt = m.function === 'message' && source !== undefined && !m.to && content === 'delivered'
+    const message = sent.get(source ?? -1)
+    if (message && (m.failed || receipt)) {
+      const status = m.failed ? 'failed' : 'delivered'
+      message.action.deliveries![message.to] = status
+      if (message.thought) message.thought.deliveries![message.to] = status
+    }
     if (m.failed) {
-      const message = sent.get(source ?? -1)
-      if (message?.deliveries) message.deliveries[message.to] = 'failed'
       const error = content?.error || describe(content)
       lines.push(row('error', message && !error.includes(message.to) ? message.to + ' — ' + error : error))
-    } else if (m.function === 'message') {
-      if (source !== undefined && !m.to && content === 'delivered') {
-        const message = sent.get(source)
-        if (message?.deliveries) message.deliveries[message.to] = 'delivered'
-      } else {
-        // Imported messages may have only a local author name. The sender
-        // recorded by the runtime always takes precedence over an alias.
-        const name = m.author?.replace(/^@/, '')
-        const aliases = settings.messaging.aliases
-        const author = name && Object.hasOwn(aliases, name) ? aliases[name] : m.author
-        lines.push(row('received', m.message ?? describe(content), m.from ?? ref?.address ?? author ?? m.source))
-      }
-    } else if (m.function === 'emit' && settings.inbox && (m.event ?? m.source) === settings.inbox.event) {
-      if (id <= completed) continue
+      continue
+    }
+    if (m.function === 'message' && !receipt) {
+      // Imported messages may have only a local author name. The sender
+      // recorded by the runtime always takes precedence over an alias.
+      const name = m.author?.replace(/^@/, '')
+      const aliases = settings.messaging.aliases
+      const author = name && Object.hasOwn(aliases, name) ? aliases[name] : m.author
+      lines.push(row('received', m.message ?? describe(content), m.from ?? ref?.address ?? author ?? m.source))
+      continue
+    }
+    if (m.function === 'emit' && id > completed && settings.inbox && (m.event ?? m.source) === settings.inbox.event) {
       ready = id
       count = Number.isSafeInteger(content?.count) && content.count >= 0 ? content.count : count + 1
     } else if (m.function === 'call' && source !== undefined && calls.has(source)) {
@@ -192,23 +196,18 @@ export function project(entries: Experience[], owner: string, settings: Settings
       failure = content?.failed === true
         ? (typeof content.error === 'string' && content.error.trim()) || 'reaction failed'
         : null
-    } else if (m.function === 'look' && typeof content?.reference === 'string') {
-      if (!ownStream) lines.push(row('detail', content.reference))
-    } else if (id !== 0) {
-      // The live agent page consumes these notifications directly from the stream.
-      if (ownStream && m.function === 'emit' && m.source?.endsWith('/events/experience/end') &&
-          Number.isSafeInteger(content?.index) && Object.keys(content).length === 1) continue
-      const result = row('detail', m.asset?.name ?? detail(content))
-      const file = m.asset?.path?.match(/^stream\/assets\/(.+)$/)?.[1]
-      if (file && validName(file)) result.asset = file
-      lines.push(result)
     }
+    const event = ownStream && m.function === 'emit' && (m.event ?? m.source)
+    const text = m.function === 'look' && typeof content?.reference === 'string'
+      ? content.reference : m.asset?.name ?? detail(content)
+    const result = row('detail', event ? event + ' · ' + text : text)
+    const file = m.asset?.path?.match(/^stream\/assets\/(.+)$/)?.[1]
+    if (file && validName(file)) result.asset = file
+    lines.push(result)
   }
   return { lines, count, active, failure }
 }
 
-// An agent stream follows the same folding rules as the writer. Model inputs
-// keep one row per experience, even for receipts and bookkeeping actions.
 export function agentLines(entries: Experience[], owner: string, settings: Settings, complete = false): Line[] {
   if (!complete) return project(entries, owner, settings).lines
   const lines: Line[] = []
@@ -216,9 +215,7 @@ export function agentLines(entries: Experience[], owner: string, settings: Setti
     const { index, content, metadata, resolved } = entry
     const line = project([entry], owner, settings, -1, true).lines[0]
     const reference: string | undefined = typeof content?.reference === 'string' ? content.reference : undefined
-    lines.push(line ?? {
-      kind: 'detail', id: index, createdAt: metadata.timestamp, text: soft(reference ?? detail(content))
-    })
+    lines.push(line)
     if (resolved === undefined || metadata.redacted) continue
     const target = reference?.split('/').filter(part => part.startsWith('@')).join('/') || owner
     const values = Array.isArray(resolved) ? resolved : [resolved]

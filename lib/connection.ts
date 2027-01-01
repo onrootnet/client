@@ -6,6 +6,7 @@ const headers = { 'x-rootnet-client': '1' }
 // A denied read or subscription cannot be fixed by reconnecting.
 class AccessError extends Error {}
 class IndexConflict extends Error {}
+class Refused extends Error {}
 
 type ThoughtDelta = { index: number; timestamp: string; delta: string }
 
@@ -36,8 +37,9 @@ export class Connection {
       ...(path === 'draft' ? { keepalive: typeof body === 'string' && new Blob([body]).size <= 65536 } : { signal: this.controller.signal })
     })
     const result = await res.json()
-    if (res.status === 409 && path.startsWith('thought?')) throw new IndexConflict(result.error)
+    if (res.status === 409 && result.error === 'stream advanced') throw new IndexConflict(result.error)
     if (!res.ok && path.startsWith('read?') && res.status < 500) throw new AccessError(result.error)
+    if (!res.ok && res.status < 500) throw new Refused(result.error)
     if (!res.ok) throw Error(result.error)
     return result
   }
@@ -59,6 +61,8 @@ export class Connection {
     const { address, settings } = this.config
     const rows = [...this.entries.values()].sort((a, b) => a.index - b.index)
     const data = project(rows, address, settings, this.completed)
+    // Restored indicators may predate the contiguous history window.
+    data.lines = data.lines.filter(line => line.id >= this.first)
     this.lines = data.lines
     this.change(data, prepend)
   }
@@ -87,8 +91,6 @@ export class Connection {
     await this.restoreIndicators(rows)
     this.cursor = end
     this.render()
-    // Find the latest visible row before the editor positions its draft.
-    while (!this.lines.length && this.hasPrevious) await this.loadPrevious()
     return this.config
   }
 
@@ -188,37 +190,48 @@ export class Connection {
 
   submit(text: string, recipients: string[], saved: (index: number) => void) {
     return this.run(async () => {
-      let thought = text
-      if (!this.ranges(text).length) {
-        const { index } = await this.request('thought', thought)
-        saved(index)
-      } else {
-        // Only retry a confirmed conflict: no thought was appended.
+      const guarded = this.ranges(text).length > 0
+      const uncertain: string[] = []
+      const checkHistory = 'delivery is uncertain. check history before resending.'
+      let body = text
+      // The first append fixes the range for every recipient. A lost response
+      // may already have sent the message, so only retry a confirmed conflict.
+      for (const [i, to] of (recipients.length ? recipients : [null]).entries()) {
         for (let attempt = 1; ; attempt++) {
-          await this.catchUp()
-          thought = expandRanges(text, await this.loadRanges(text))
-          const expected = this.cursor + 1
-          try {
-            const { index } = await this.request('thought?expectedIndex=' + expected, thought)
-            saved(index)
-            if (index !== expected) return 'thought saved with a stale range. skipped delivery. update the agent runtime.'
-            break
-          } catch (cause) {
-            if (!(cause instanceof IndexConflict)) throw cause
-            if (attempt === 3) throw Error('stream busy. thought not saved or sent. try again.')
+          let expected: number | undefined
+          if (guarded && i === 0) {
+            await this.catchUp()
+            body = expandRanges(text, await this.loadRanges(text))
+            expected = this.cursor + 1
           }
+          const query = expected === undefined ? '' : '?expectedIndex=' + expected
+          try {
+            const { index } = to === null
+              ? await this.request('thought' + query, body)
+              : await this.request('action' + query, JSON.stringify({
+                  function: 'message', args: { to, message: body }, reactToResult: false
+                }))
+            saved(index)
+            if (expected !== undefined && index !== expected) {
+              return 'saved with a stale range. stopped here. update the agent runtime.'
+            }
+          } catch (cause) {
+            if (expected !== undefined && cause instanceof IndexConflict) {
+              if (attempt === 3) throw Error('stream busy. draft not saved or sent. try again.')
+              continue
+            }
+            if (to === null || (i === 0 && cause instanceof Refused)) throw cause
+            uncertain.push(to)
+            if (expected !== undefined && recipients.length > 1) {
+              throw Error(checkHistory + ' skipped remaining recipients because the range is unconfirmed.')
+            }
+          }
+          break
         }
       }
-      // Never retry a possibly successful delivery.
-      const uncertain: string[] = []
-      for (const to of recipients) {
-        try {
-          await this.request('action', JSON.stringify({
-            function: 'message', args: { to, message: thought }, reactToResult: false
-          }))
-        } catch { uncertain.push(to) }
-      }
-      return uncertain.length ? 'thought saved. could not confirm delivery to ' + uncertain.join(', ') : ''
+      if (!uncertain.length) return ''
+      if (uncertain.length === recipients.length) throw Error(checkHistory)
+      return 'could not confirm delivery to ' + uncertain.join(', ')
     })
   }
 

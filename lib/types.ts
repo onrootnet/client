@@ -18,11 +18,12 @@ export type Experience = {
 }
 export type Line = {
   id: number
-  kind: 'thought' | 'action' | 'received' | 'detail' | 'error'
+  kind: 'thought' | 'action' | 'sent' | 'received' | 'detail' | 'error'
   text: string
   createdAt: string
   resolved?: boolean
   author?: string
+  recipient?: string
   asset?: string
   deliveries?: Record<string, 'saved' | 'delivered' | 'failed'>
 }

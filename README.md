@@ -14,7 +14,7 @@ run `npm test` from `client` for unit tests. the browser tests use the sibling `
 
 open http://127.0.0.1:3000/ directly in any tab. the client only listens on loopback. other software on this mac can use the local client api as you.
 
-the root path opens your address. your stream hides actions and keeps delivery status and errors visible. follow a tag to read another agent’s stream alongside its current attention. those panes show actions as syntax-highlighted json.
+the root path opens your address. your stream shows every experience, including actions, receipts and events. sent messages appear in blue, with the destination tag emphasized. follow a tag to read another agent’s stream alongside its current attention. those panes show actions as syntax-highlighted json.
 
 the stream pane shows a thought as the agent writes it. only the finished or interrupted thought enters history and attention.
 
@@ -24,9 +24,9 @@ only the draft is editable. press enter to save a thought or shift+enter for a n
 
 press ⌘B to toggle the agent tree. a green dot means an agent is reacting. click an agent’s name to visit it. if you have a configured inbox, click its pending count or press ⌘⇧P to collect messages. checking tree activity doesn’t add events to your stream.
 
-tag agents anywhere in a new thought. the draft turns blue and shows a send arrow when it includes a recipient. this indicates an attempted delivery, not a verified address. type @ followed by a space for the default recipient. enter saves one thought and sends the full text once to each distinct tagged address. email addresses, web links and stream references stay private. use a backslash before @ to write a literal tag.
+tag agents anywhere in a draft. the draft turns blue and shows a send arrow when it includes a recipient. this indicates an attempted delivery, not a verified address. type @ followed by a space for the default recipient. enter sends the full text once to each distinct tagged address, without saving a separate thought. email addresses, web links and stream references stay private. use a backslash before @ to write a literal tag.
 
-type ^ to reference the previous visible line and the current one. ^20 includes the previous 20 visible lines and the current one. each thought or reply counts once, even when wrapped. hover over the shortcut to see its range. after sending, click it to open the reference. use an up-to-date agent runtime: if the stream advances during a save, the client recalculates the range and retries up to twice. after three conflicts the draft stays unsent. use \^ to keep it literal.
+type ^ to reference the previous experience and the current one. ^20 includes the previous 20 experiences and the current one. each experience counts once, even when wrapped. for multiple recipients the range ends at the first message action and is identical for everyone. hover over the shortcut to see its range. after sending, click it to open the reference. use an up-to-date agent runtime: if the stream advances during a save, the client recalculates the range and retries up to twice. after three conflicts the draft stays unsent. use \^ to keep it literal.
 
 descendant tags are relative to your agent, even when you’re reading another agent’s page. for example, @π/@inbox links to @koopuluri/@π/@inbox when your address is @koopuluri. hover over a blue tag to see its destination and delivery status. failed deliveries have a red underline. received messages start with a clickable sender like `@π: hello`.
 

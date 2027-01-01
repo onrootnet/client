@@ -46,13 +46,13 @@ test('delivery actions remain visible and mark their thought through historical 
   const rows = [thought,send(2,'π'),observation(3,'message',lineAddress(owner,2),'delivered'),
     observation(4,'message','@other/stream[2]','answer'),send(5,'memory'),failure]
   const {lines} = render(rows)
-  assert.deepEqual(lines.map(x=>x.kind),['thought','action','received','action','error'])
+  assert.deepEqual(lines.map(x=>x.kind),['thought','action','detail','received','action','error'])
   assert.deepEqual(lines[0].deliveries,{'@koopuluri/@π':'delivered','@koopuluri/@memory':'failed'})
-  assert.equal(lines[4].text,'@koopuluri/@memory — permission denied')
+  assert.equal(lines[5].text,'@koopuluri/@memory — permission denied')
   thought.content='new text'
   rows.push(action(7,'editExperience',{index:1,content:thought.content}))
   assert.deepEqual(render(rows).lines[0].deliveries,lines[0].deliveries)
-  assert.deepEqual(render(rows).lines.filter(x=>x.kind!=='action').map(x=>x.text),['new text','answer',lines[4].text])
+  assert.deepEqual(render(rows).lines.filter(x=>x.kind!=='action').map(x=>x.text),['new text','delivered','answer',lines[5].text])
   assert.deepEqual(render(rows).lines.filter(x=>x.kind==='action').map(x=>JSON.parse(plain(x.text))),
     rows.filter(x=>x.type==='action').map(x=>x.content))
   assert.equal(render(rows.slice(1)).lines.filter(x=>x.kind==='action').length,3)
@@ -63,7 +63,7 @@ test('receipts use the original action address and incoming messages always rema
   const received = observation(20,'message','@π/stream[3]','delivered')
   const receipt = observation(21,'message',lineAddress(owner,10),'delivered')
   const {lines} = render([outgoing,received,receipt])
-  assert.deepEqual(lines.map(line=>[line.id,line.kind,line.deliveries?.['@π']]),[[10,'action','delivered'],[20,'received',undefined]])
+  assert.deepEqual(lines.map(line=>[line.id,line.kind,line.deliveries?.['@π']]),[[10,'action','delivered'],[20,'received',undefined],[21,'detail',undefined]])
   assert.equal(lines[1].author, '@π')
   const self = observation(22,'message',lineAddress(owner,10),'delivered')
   self.metadata.to = owner
@@ -84,7 +84,7 @@ test('tool deliveries identify the sender and inbox event independently of the i
   ready.metadata.event = '@other/@sender/events/ready'
   const inbox = {event:ready.metadata.event,tool:'@other/@sender/tools/deliver'}
   const {lines,count} = project([message,ready],owner,{...settings,inbox})
-  assert.deepEqual(lines.map(line=>[line.kind,line.author]),[['received','@other/@sender']])
+  assert.deepEqual(lines.map(line=>[line.kind,line.author]),[['received','@other/@sender'],['detail',undefined]])
   assert.equal(count,3)
 })
 
@@ -100,7 +100,7 @@ test('activity and pending inbox deliveries are independent, including reordered
   assert.equal(render([start,ready(2),call]).count,2)
   assert.equal(render([start,ready(2),call,done]).count,0)
   const state = render([start,ready(2),call,ready(8),done,end])
-  assert.deepEqual(state.lines.map(line=>line.id), [7])
+  assert.deepEqual(state.lines.map(line=>line.id), [1,2,7,8,9,10])
   assert.deepEqual({...state,lines:[]},{lines:[],count:2,active:false,failure:null})
   assert.equal(project([ready(2)],owner,settings,7).count,0)
 })
@@ -111,9 +111,9 @@ test('only a failed reaction from the monitored agent sets the error until its n
   const unrelated = observation(2,'emit','@other/events/react/start',null)
   const start = observation(3,'emit',event+'start',null)
   const interrupted = observation(4,'emit',event+'end',{interrupted:true})
-  assert.deepEqual(render([failure]),{lines:[],count:0,active:false,failure:'model offline'})
+  assert.deepEqual({...render([failure]),lines:[]},{lines:[],count:0,active:false,failure:'model offline'})
   assert.equal(render([failure,unrelated]).failure,'model offline')
-  assert.deepEqual(render([failure,start]),{lines:[],count:0,active:true,failure:null})
+  assert.deepEqual({...render([failure,start]),lines:[]},{lines:[],count:0,active:true,failure:null})
   assert.equal(render([failure,interrupted]).failure,null)
   assert.equal(render([observation(5,'emit',event+'end',{failed:true})]).failure,'reaction failed')
 })
@@ -136,11 +136,11 @@ test('relative references count visible lines and end at the current raw index',
   ], owner, {...settings, viewer: owner})
   const expand = text => expandRanges(text, draftRanges(text,owner,lines,13,false))
   const text = expand('@π ^2, ^1 and ^0')
-  assert.equal(text,'@π ^2 (@koopuluri/stream[8-13]), ^1 (@koopuluri/stream[11-13]) and ^0 (@koopuluri/stream[13])')
+  assert.equal(text,'@π ^2 (@koopuluri/stream[11-13]), ^1 (@koopuluri/stream[12-13]) and ^0 (@koopuluri/stream[13])')
   assert.equal(expand(text),text)
-  assert.equal(expand('^'),'^ (@koopuluri/stream[11-13])')
+  assert.equal(expand('^'),'^ (@koopuluri/stream[12-13])')
   assert.equal(expand(expand('^ and ^2')),expand('^ and ^2'))
-  assert.equal(expand('see ^?'),'see ^ (@koopuluri/stream[11-13])?')
+  assert.equal(expand('see ^?'),'see ^ (@koopuluri/stream[12-13])?')
   assert.deepEqual(submission(text,settings).recipients,[settings.activity])
   assert.equal(expand('^20'),'^20 (@koopuluri/stream[8-13])')
   assert.equal(draftRanges('^20',owner,lines,13,true)[0].target,null)
@@ -157,7 +157,7 @@ test('a missing or stale runtime fails before writing local state', async t => {
   await assert.rejects(connect(dir),/stale/)
 })
 
-test('context uses stream lines and keeps folded entries and references', async () => {
+test('context uses stream lines and keeps receipts and references', async () => {
   const { agentLines } = await import('../lib/stream.ts')
   const text = 'ask @π'
   const rows = [
@@ -168,7 +168,7 @@ test('context uses stream lines and keeps folded entries and references', async 
     {...observation(5,'look',lineAddress(owner,4),{reference:'@π/stream[1]'}),
       resolved:[observation(1,'message','@other/stream[2]','hello')]}
   ]
-  assert.deepEqual(agentLines(rows,owner,settings).map(l=>l.kind),['thought','action','action','detail'])
+  assert.deepEqual(agentLines(rows,owner,settings).map(l=>l.kind),['thought','action','detail','action','detail'])
   const context = agentLines(rows,owner,settings,true)
   assert.deepEqual(context.map(l=>l.kind),['thought','action','detail','action','detail','received'])
   assert.deepEqual(context.slice(0,5).map(l=>l.id),rows.map(row=>row.index))
@@ -197,7 +197,7 @@ test('descendant names are relative to the viewer and preserve canonical routes'
     ['@someone/@agent/@child','@someone/@π/@nested','@else'])
 })
 
-test('only the client owner’s stream hides actions, preserving delivery status and errors', async () => {
+test('the writer shows sent messages as distinct rows with delivery status and errors', async () => {
   const { agentLines } = await import('../lib/stream.ts')
   const viewer = '@someone'
   const local = {...defaults(viewer), viewer}
@@ -214,9 +214,16 @@ test('only the client owner’s stream hides actions, preserving delivery status
     action(7,'look',{target:'@other/stream[1]'})
   ]
   const { lines } = project(rows,viewer,local)
-  assert.deepEqual(lines.map(line=>line.kind),['thought','error'])
+  assert.deepEqual(lines.map(line=>line.kind),['thought','sent','detail','action','sent','error','action'])
   assert.equal(lines[0].deliveries[local.activity],'delivered')
-  assert.equal(lines[1].text,'@other — permission denied')
+  assert.equal(lines[1].recipient,local.activity)
+  assert.equal(lines[1].text,message)
+  assert.equal(lines[1].deliveries[local.activity],'delivered')
+  assert.equal(lines[2].text,'delivered')
+  assert.equal(lines[4].recipient,'@other')
+  assert.equal(lines[4].text,'hello')
+  assert.equal(lines[4].deliveries['@other'],'failed')
+  assert.equal(lines[5].text,'@other — permission denied')
   assert.equal(agentLines(rows,viewer,local,true).filter(line=>line.kind==='action').length,4)
   assert.equal(agentLines(rows,viewer+'/@π',local).filter(line=>line.kind==='action').length,4)
 })
@@ -231,15 +238,12 @@ test('look references are visible on agent pages regardless of ancestry', async 
       observation(335,'look',lineAddress(address,334),{reference})
     ]
     const lines = agentLines(rows,address,local)
-    if (address === viewer) assert.deepEqual(lines,[])
-    else {
-      assert.deepEqual(lines.map(l=>[l.id,l.kind]),[[334,'action'],[335,'detail']])
-      assert.equal(lines[1].text,reference)
-    }
+    assert.deepEqual(lines.map(l=>[l.id,l.kind]),[[334,'action'],[335,'detail']])
+    assert.equal(lines[1].text,reference)
   }
 })
 
-test('only the owner view hides index-only experience notifications', async () => {
+test('index-only notifications stay visible alongside messages and errors', async () => {
   const { agentLines } = await import('../lib/stream.ts')
   const viewer = '@someone', other = viewer + '/@agent'
   const local = { ...defaults(viewer), viewer }
@@ -254,7 +258,7 @@ test('only the owner view hides index-only experience notifications', async () =
     error,
     observation(6,'emit',event,{index:84,description:'something changed'})]
   const { lines } = project(rows,viewer,local)
-  assert.deepEqual(lines.map(l=>[l.id,l.kind]),[[2,'received'],[3,'detail'],[4,'detail'],[5,'error'],[6,'detail']])
+  assert.deepEqual(lines.map(l=>[l.id,l.kind]),[[1,'detail'],[2,'received'],[3,'detail'],[4,'detail'],[5,'error'],[6,'detail']])
   assert.equal(agentLines([ping],other,local)[0].text,'index 82')
   assert.equal(agentLines([ping],viewer,local,true)[0].text,'index 82')
 })
@@ -271,4 +275,14 @@ test('every action preserves its JSON, flags, escapes and nested arguments on a 
     assert(!line.text.includes('\n'))
     assert.deepEqual(JSON.parse(plain(line.text)),rows[i].content)
   }
+})
+
+test('creation, redactions and completed inbox events each occupy one line', () => {
+  const inbox = {event:'@inbox/events/ready',tool:'@inbox/tools/get'}
+  const rows = [observation(0,'create',undefined,{type:'natural'}),
+    {...action(1,'message',{to:'@secret',message:'private'}),metadata:{redacted:true}},
+    observation(2,'emit',inbox.event,{count:4})]
+  const {lines,count} = project(rows,owner,{...settings,viewer:owner,inbox},3)
+  assert.deepEqual(lines.map(l=>[l.id,l.text]),[[0,'type natural'],[1,'[redacted]'],[2,inbox.event+' · count 4']])
+  assert.equal(count,0)
 })
