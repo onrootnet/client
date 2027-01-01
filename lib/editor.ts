@@ -126,7 +126,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
       } }).range(line.from))
       if (!row && handlers.ranges) {
         for (const { start, end, target } of handlers.ranges(line.text)) {
-          values.push(Decoration.mark({ class: 'range-preview', attributes: { title: target ?? 'loading range…' } })
+          values.push(Decoration.mark({ class: 'range-preview', attributes: { title: target } })
             .range(line.from + start, line.from + end))
         }
       }

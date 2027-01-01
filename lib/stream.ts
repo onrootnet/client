@@ -22,14 +22,12 @@ const shortcutStart = String.raw`(?<![^\s([{\x22'])`
 const shortcut = new RegExp(shortcutStart + String.raw`\^(\d*)(?![\p{L}\p{N}_^]|\s+\(` + streamPattern + '\\))', 'gu')
 export const expandedPattern = shortcutStart + String.raw`(\^\d*) \((` + streamPattern + ')\\)'
 
-export function draftRanges(text: string, owner: string, lines: Line[], current: number, hasPrevious: boolean) {
+export function draftRanges(text: string, owner: string, current: number) {
   const ranges = []
   for (const match of text.matchAll(shortcut)) {
     const count = match[1] === '' ? 1 : Number(match[1])
     if (!Number.isSafeInteger(count)) continue
-    const start = lines.length - count
-    const first = lines[Math.max(0, start)]?.id ?? current
-    const target = start < 0 && hasPrevious ? null : lineAddress(owner, first, current)
+    const target = lineAddress(owner, Math.max(0, current - count), current)
     ranges.push({ start: match.index, end: match.index + match[0].length, target })
   }
   return ranges
@@ -38,7 +36,6 @@ export function draftRanges(text: string, owner: string, lines: Line[], current:
 export function expandRanges(text: string, ranges: ReturnType<typeof draftRanges>) {
   let result = '', from = 0
   for (const { end, target } of ranges) {
-    if (!target) throw Error('stream history unavailable')
     result += text.slice(from, end) + ' (' + target + ')'
     from = end
   }

@@ -536,7 +536,10 @@ test('browser writes, paginates, protects history and receives live messages thr
     await draft.click()
     await page.keyboard.press('Meta+a')
     await page.keyboard.press('Backspace')
-    // Every experience counts, even across a page boundary.
+    // Previewing and sending a range beyond the loaded page never fetch older rows.
+    const historyReads = []
+    const trackHistory = req => { if (req.url().includes('/api/read?')) historyReads.push(req.url()) }
+    page.on('request',trackHistory)
     await draft.click()
     await page.keyboard.type('see ^3')
     const preview = draft.locator('.range-preview')
@@ -546,12 +549,13 @@ test('browser writes, paginates, protects history and receives live messages thr
     peer.act({function:'message',args:{to:me.address,message:'arrival while typing'}})
     await expect(preview).toHaveAttribute('title',range(owner.stream.length-3,owner.stream.length))
     await page.keyboard.type('0')
-    await expect.poll(async ()=>(await preview.getAttribute('title'))===range(owner.stream.length-30,owner.stream.length)).toBe(true)
+    await expect(preview).toHaveAttribute('title',range(owner.stream.length-30,owner.stream.length))
     await page.keyboard.press('Backspace')
     await expect(draft).toHaveText('see ^3')
     await page.keyboard.type('0 @π @memory')
     await expect(draft).toHaveText('see ^30 @π @memory')
     const index = owner.stream.length
+    assert.equal(await cm.locator('[data-line="'+(index-30)+'"]').count(),0)
     await page.keyboard.press('Enter')
     const expanded = 'see ^30 ('+range(index-30,index)+') @π @memory'
     await expect.poll(()=>latestMessage(peer).content).toBe(expanded)
@@ -561,6 +565,8 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(saved).toHaveText('see ^30 @π @memory')
     await expect(saved.locator('a.line-link')).toHaveAttribute('title',range(index-30,index))
     await expect(saved.locator('a.line-link')).toHaveAttribute('href',range(index-30,index))
+    page.off('request',trackHistory)
+    assert.deepEqual(historyReads,[])
     // Another entry may arrive between preview and the actual append.
     const guarded = '**/api/action?expectedIndex=*'
     await page.route(guarded,async route=>{

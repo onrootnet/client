@@ -123,16 +123,8 @@ test('references preserve gaps, creation and unicode addresses', () => {
   assert.equal(parseReference('https://example.com'),undefined)
 })
 
-test('relative references count visible lines and end at the current raw index', () => {
-  const message = 'ask @π'
-  const { lines } = project([
-    { index: 8, type: 'thought', content: message, metadata: {} },
-    action(9,'message',{to:settings.messaging.default,message}),
-    observation(10,'message',lineAddress(owner,9),'delivered'),
-    observation(11,'message','@π/stream[3]','one\ntwo'),
-    observation(12,'emit',settings.messaging.default + '/events/react/end',null)
-  ], owner, {...settings, viewer: owner})
-  const expand = text => expandRanges(text, draftRanges(text,owner,lines,13,false))
+test('relative references subtract from the current index and stop at creation', () => {
+  const expand = text => expandRanges(text, draftRanges(text,owner,13))
   const text = expand('@π ^2, ^1 and ^0')
   assert.equal(text,'@π ^2 (@koopuluri/stream[11-13]), ^1 (@koopuluri/stream[12-13]) and ^0 (@koopuluri/stream[13])')
   assert.equal(expand(text),text)
@@ -140,8 +132,9 @@ test('relative references count visible lines and end at the current raw index',
   assert.equal(expand(expand('^ and ^2')),expand('^ and ^2'))
   assert.equal(expand('see ^?'),'see ^ (@koopuluri/stream[12-13])?')
   assert.deepEqual(submission(text,settings).recipients,[settings.messaging.default])
-  assert.equal(expand('^20'),'^20 (@koopuluri/stream[8-13])')
-  assert.equal(draftRanges('^20',owner,lines,13,true)[0].target,null)
+  assert.equal(expand('^20'),'^20 (@koopuluri/stream[0-13])')
+  assert.equal(draftRanges('^',owner,0)[0].target,'@koopuluri/stream[0]')
+  assert.equal(draftRanges('^20',owner,1000)[0].target,'@koopuluri/stream[980-1000]')
   for (const literal of ['2^3', 'x^20', '\\^20', '\\^', '^^', '^abc', '^2abc', 'https://site.org/^3']) {
     assert.equal(expand(literal),literal)
   }

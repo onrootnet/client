@@ -1,4 +1,4 @@
-import type { AgentPage, ClientConfig, Experience, Line } from './types'
+import type { AgentPage, ClientConfig, Experience } from './types'
 import { draftRanges, expandRanges, lineAddress, project } from './stream'
 
 const headers = { 'x-rootnet-client': '1' }
@@ -12,8 +12,6 @@ type ThoughtDelta = { index: number; timestamp: string; delta: string }
 
 export class Connection {
   private entries = new Map<number, Experience>()
-  private lines: Line[] = []
-  private preview = ''
   private cursor = -1
   private first = 0
   private completed = -1
@@ -63,7 +61,6 @@ export class Connection {
     const data = project(rows, address, settings, this.completed)
     // A restored inbox event may predate the contiguous history window.
     data.lines = data.lines.filter(line => line.id >= this.first)
-    this.lines = data.lines
     this.change(data, prepend)
   }
 
@@ -122,37 +119,19 @@ export class Connection {
   }
 
   previous() {
-    return this.run(() => this.loadPrevious())
-  }
-
-  private async loadPrevious() {
-    if (!this.first) return
-    const { settings, address } = this.config
-    const start = Math.max(0, this.first - settings.pageSize)
-    const rows = await this.read(lineAddress(address, start, this.first - 1))
-    for (const entry of rows) this.entries.set(entry.index, entry)
-    this.first = start
-    this.render(true)
+    return this.run(async () => {
+      if (!this.first) return
+      const { settings, address } = this.config
+      const start = Math.max(0, this.first - settings.pageSize)
+      const rows = await this.read(lineAddress(address, start, this.first - 1))
+      for (const entry of rows) this.entries.set(entry.index, entry)
+      this.first = start
+      this.render(true)
+    })
   }
 
   ranges(text: string) {
-    return draftRanges(text, this.config.address, this.lines, this.cursor + 1, this.hasPrevious)
-  }
-
-  async previewDraft(text: string) {
-    this.preview = text
-    if (this.ranges(text).some(range => !range.target)) {
-      await this.run(() => this.loadRanges(text, true))
-    }
-  }
-
-  private async loadRanges(text: string, preview = false) {
-    let ranges = this.ranges(text)
-    while ((!preview || this.preview === text) && ranges.some(range => !range.target)) {
-      await this.loadPrevious()
-      ranges = this.ranges(text)
-    }
-    return ranges
+    return draftRanges(text, this.config.address, this.cursor + 1)
   }
 
   reference(target: string) {
@@ -194,7 +173,7 @@ export class Connection {
           let expected: number | undefined
           if (guarded && i === 0) {
             await this.catchUp()
-            body = expandRanges(text, await this.loadRanges(text))
+            body = expandRanges(text, this.ranges(text))
             expected = this.cursor + 1
           }
           const query = expected === undefined ? '' : '?expectedIndex=' + expected

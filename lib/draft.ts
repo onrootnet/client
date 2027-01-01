@@ -22,7 +22,6 @@ export function draftStore(api: Connection, report: (cause: unknown) => void) {
     })
   }
   function change(text: string) {
-    void api.previewDraft(text).catch(report)
     try { sessionStorage.setItem(key, text) } catch {}
     clearTimeout(timer)
     revision++
@@ -33,7 +32,6 @@ export function draftStore(api: Connection, report: (cause: unknown) => void) {
   else {
     // A successful pagehide save may outlive the document that sent it.
     try { if (sessionStorage.getItem(key) === initial) sessionStorage.removeItem(key) } catch {}
-    void api.previewDraft(initial).catch(report)
   }
   return { initial, change, flush }
 }
