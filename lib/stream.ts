@@ -119,8 +119,7 @@ export function project(entries: Experience[], owner: string, settings: Settings
     e.content.function === 'editExperience').map(e => e.content.args.index))
   let thought: Line | undefined
   const calls = new Map<number, number>()
-  let count = 0, ready = -1, active = false
-  let failure: string | null = null
+  let count = 0, ready = -1
   for (const { index: id, type, content, metadata: m } of entries) {
     const row = (kind: Line['kind'], text: string, author?: string): Line => ({
       id, kind, text: soft(text), createdAt: m.timestamp, author
@@ -188,14 +187,6 @@ export function project(entries: Experience[], owner: string, settings: Settings
       count = Number.isSafeInteger(content?.count) && content.count >= 0 ? content.count : count + 1
     } else if (m.function === 'call' && source !== undefined && calls.has(source)) {
       if (calls.get(source) === ready) count = 0
-    } else if (m.function === 'emit' && settings.activity && m.source === settings.activity + '/events/react/start') {
-      active = true
-      failure = null
-    } else if (m.function === 'emit' && settings.activity && m.source === settings.activity + '/events/react/end') {
-      active = false
-      failure = content?.failed === true
-        ? (typeof content.error === 'string' && content.error.trim()) || 'reaction failed'
-        : null
     }
     const event = ownStream && m.function === 'emit' && (m.event ?? m.source)
     const text = m.function === 'look' && typeof content?.reference === 'string'
@@ -205,7 +196,7 @@ export function project(entries: Experience[], owner: string, settings: Settings
     if (file && validName(file)) result.asset = file
     lines.push(result)
   }
-  return { lines, count, active, failure }
+  return { lines, count }
 }
 
 export function agentLines(entries: Experience[], owner: string, settings: Settings, complete = false): Line[] {

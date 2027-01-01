@@ -61,7 +61,7 @@ export class Connection {
     const { address, settings } = this.config
     const rows = [...this.entries.values()].sort((a, b) => a.index - b.index)
     const data = project(rows, address, settings, this.completed)
-    // Restored indicators may predate the contiguous history window.
+    // A restored inbox event may predate the contiguous history window.
     data.lines = data.lines.filter(line => line.id >= this.first)
     this.lines = data.lines
     this.change(data, prepend)
@@ -88,41 +88,34 @@ export class Connection {
     this.first = Math.max(0, end + 1 - settings.pageSize)
     const rows = await this.read(lineAddress(address, this.first, end))
     for (const entry of rows) this.entries.set(entry.index, entry)
-    await this.restoreIndicators(rows)
+    await this.restoreInbox(rows)
     this.cursor = end
     this.render()
     return this.config
   }
 
-  // Search older pages only for indicators that predate the visible window.
-  private async restoreIndicators(rows: Experience[]) {
-    const { settings: { inbox, activity }, address } = this.config
-    let needActivity = !!activity, needInbox = !!inbox
+  // Stop at the latest inbox notification or successfully collected batch.
+  private async restoreInbox(rows: Experience[]) {
+    const { settings: { inbox }, address } = this.config
+    if (!inbox) return
     const successes = new Set<string>()
     for (;;) {
       for (const row of rows.slice().reverse()) {
         const { metadata: m, content, index, type } = row
         if (m.failed || m.rejected || m.redacted) continue
-        if (type === 'observation' && m.function === 'emit') {
-          if (needActivity && (m.source === activity + '/events/react/start' ||
-              m.source === activity + '/events/react/end')) {
-            this.entries.set(index, row)
-            needActivity = false
-          }
-          if (needInbox && (m.event ?? m.source) === inbox?.event) {
-            this.entries.set(index, row)
-            needInbox = false
-          }
+        if (type === 'observation' && m.function === 'emit' && (m.event ?? m.source) === inbox.event) {
+          this.entries.set(index, row)
+          return
         }
-        if (needInbox && m.function === 'call' && m.source) successes.add(m.source)
-        if (needInbox && type === 'action' && content.function === 'call' &&
-            content.args.tool === inbox?.tool && successes.has(lineAddress(address, index))) {
+        if (m.function === 'call' && m.source) successes.add(m.source)
+        if (type === 'action' && content.function === 'call' &&
+            content.args.tool === inbox.tool && successes.has(lineAddress(address, index))) {
           this.completed = index
-          needInbox = false
+          return
         }
       }
       const end = rows[0]?.index
-      if (!end || (!needActivity && !needInbox)) return
+      if (!end) return
       const page = await this.request('stream?after=' + Math.max(-1, end - 101))
       rows = page.entries.filter((row: Experience) => row.index < end)
     }

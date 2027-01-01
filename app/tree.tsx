@@ -5,7 +5,7 @@ import { Address } from './agent-page'
 type Agent = { address: string; active: boolean; reacting: boolean; failed: boolean }
 type Props = {
   address: string; settings?: Settings; online: boolean; collecting: boolean
-  status: { active: boolean; count: number; failure: string | null }; collect(): void
+  inboxCount: number; collect(): void
 }
 
 // Never queue a tree read behind stream traffic or create an activity subscription.
@@ -40,12 +40,12 @@ function useTree(root: string) {
 }
 
 const preference = 'stream.tree'
-export function Tree({ address, settings, online, status, collecting, collect }: Props) {
+export function Tree({ address, settings, online, inboxCount, collecting, collect }: Props) {
   const [open, setOpen] = useState(() => { try { return localStorage.getItem(preference) === 'open' } catch { return false } })
   const [expanded, setExpanded] = useState(new Set([address]))
   const { agents, available } = useTree(address)
   const inbox = settings?.inbox?.tool.split('/tools/')[0]
-  const pending = inbox && status.count > 0
+  const pending = inbox && inboxCount > 0
   useEffect(() => {
     try { localStorage.setItem(preference, open ? 'open' : 'closed') } catch {}
     function shortcut(e: KeyboardEvent) {
@@ -77,20 +77,19 @@ export function Tree({ address, settings, online, status, collecting, collect }:
   }
   function dot(id: string, summary = false) {
     const agent = nodes.get(id)
-    const fallback = !available && id === settings?.activity && settings.viewer === address
-    const state = !online ? 'offline' : fallback ? status.active ? 'active' : status.failure ? 'failed' : 'offline'
-      : !available || !agent?.active ? 'offline' : agent.reacting || (summary && busy.has(id)) ? 'active'
+    const state = !available || !agent?.active ? 'offline'
+      : agent.reacting || (summary && busy.has(id)) ? 'active'
       : agent.failed || (summary && failed.has(id)) ? 'failed' : 'idle'
-    const label = id + ' ' + state + (state === 'failed' && id === settings?.activity && status.failure ? ' — ' + status.failure : '')
+    const label = id + ' ' + state
     return <span className="activity" data-state={state} role="img" aria-label={label} title={label}/>
   }
   const badge = pending && <button className="inbox" disabled={!online || collecting} aria-keyshortcuts="Meta+Shift+P"
-    aria-label={'inbox · ' + status.count + ' pending'} title="collect inbox · ⌘⇧P"
-    onMouseDown={e => e.preventDefault()} onClick={collect}>{status.count}</button>
+    aria-label={'inbox · ' + inboxCount + ' pending'} title="collect inbox · ⌘⇧P"
+    onMouseDown={e => e.preventDefault()} onClick={collect}>{inboxCount}</button>
   function row(id: string): React.ReactNode {
     const group = children.get(id), show = expanded.has(id)
     const name = id.split('/').at(-1)
-    const hiddenActivity = !show && (busy.has(id) || failed.has(id)) && available && online
+    const hiddenActivity = !show && (busy.has(id) || failed.has(id)) && available
     return <li key={id}>
       <div className="agent-row" aria-current={id === address ? 'page' : undefined}>
         {group ? <button aria-expanded={show} aria-label={'children of ' + name} onClick={() => {
@@ -111,7 +110,7 @@ export function Tree({ address, settings, online, status, collecting, collect }:
       <button className="tree-toggle" aria-label="agent tree" aria-expanded={open} aria-keyshortcuts="Meta+B" title="agent tree · ⌘B"
         onMouseDown={e => e.preventDefault()} onClick={() => setOpen(!open)}>
         <svg width="19" height="19" viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="1.4"><rect x="2" y="3" width="16" height="14" rx="3"/><path d="M7.5 3v14"/></svg>
-        {!open && dot(!available && settings?.activity && address === settings.viewer ? settings.activity : address, true)}
+        {!open && dot(address, true)}
       </button>
       {(!open || !visibleInbox) && badge}
       <Address address={address}/>

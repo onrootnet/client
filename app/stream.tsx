@@ -11,8 +11,6 @@ import { agentAddress, lineAddress, parseReference, plain, soft, shortAddress, s
 import { AgentPanes } from './agent-page'
 import type { AgentPage, Experience, Line, Settings } from '../lib/types'
 
-const idle = { active: false, count: 0, failure: null as string | null }
-
 export default function Stream() {
   const [address] = useState(() => {
     try { return decodeURIComponent(location.pathname.slice(1)) }
@@ -30,7 +28,7 @@ export default function Stream() {
   const editor = useRef<ReturnType<typeof makeEditor> | null>(null)
   const connection = useRef<Connection | null>(null)
   const [settings, setSettings] = useState<Settings>()
-  const [status, setStatus] = useState(idle)
+  const [inboxCount, setInboxCount] = useState(0)
   const [online, setOnline] = useState(true)
   const [collecting, setCollecting] = useState(false)
   const [uploads, setUploads] = useState(0)
@@ -60,7 +58,7 @@ export default function Stream() {
     let cm: ReturnType<typeof makeEditor> | undefined
     let layout: ReturnType<typeof canvas> | undefined
     let drafts: ReturnType<typeof draftStore> | undefined
-    let current: ReturnType<typeof project> = { lines: [], ...idle }
+    let current: ReturnType<typeof project> = { lines: [], count: 0 }
     const submitted = new Set<number>()
     const api = new Connection(update)
     const report = (cause: unknown) => { if (alive) error(cause) }
@@ -77,7 +75,7 @@ export default function Stream() {
     function update(next: ReturnType<typeof project>, prepend: boolean) {
       if (!alive) return
       current = next
-      setStatus({ active: next.active, count: next.count, failure: next.failure })
+      setInboxCount(next.count)
       if (!layout) return
       let saved = false
       for (const line of next.lines) if (submitted.delete(line.id)) saved = true
@@ -233,7 +231,7 @@ export default function Stream() {
       {preview?.rows.map(row => <p key={row.index}><small>{row.index}</small> {row.metadata.redacted ? '[redacted]' : describe(row.content)}</p>)}
     </dialog>
 
-  const tree = <Tree address={address} settings={settings} online={online} status={status} collecting={collecting}
+  const tree = <Tree address={address} settings={settings} online={online} inboxCount={inboxCount} collecting={collecting}
     collect={() => {
       if (!settings?.inbox || collecting) return
       setCollecting(true)

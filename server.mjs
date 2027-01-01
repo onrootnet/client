@@ -16,7 +16,6 @@ export function defaults(address) {
   return {
     pageSize: 100,
     messaging: { default: pi, aliases: { 'π': pi, memory: address + '/@memory' } },
-    activity: pi,
     inbox: null,
   }
 }
@@ -32,16 +31,15 @@ function settings(path, address) {
   const base = defaults(address)
   const config = loadJSON(path)
   const messaging = { ...base.messaging, ...config.messaging }
-  const { pageSize, activity, inbox } = { ...base, ...config }
+  const { pageSize, inbox } = { ...base, ...config }
   if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 1000 ||
       !agent.test(messaging.default) || !messaging.aliases || Array.isArray(messaging.aliases) ||
       typeof messaging.aliases !== 'object' || Object.entries(messaging.aliases).some(
         ([name, target]) => !agent.test('@' + name) || name.includes('/') || !agent.test(target)) ||
-      (activity !== null && !agent.test(activity)) ||
       (inbox !== null && (!resource(inbox.event, 'events') || !resource(inbox.tool, 'tools')))) {
-    throw Error('check pageSize (1–1000), messaging, activity and inbox in .client/settings.json')
+    throw Error('check pageSize (1–1000), messaging and inbox in .client/settings.json')
   }
-  return { pageSize, messaging, activity, inbox }
+  return { pageSize, messaging, inbox }
 }
 
 function descriptor(directory) {

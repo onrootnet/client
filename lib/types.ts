@@ -3,7 +3,6 @@ export type Settings = {
   subagents?: string[]
   pageSize: number
   messaging: { default: string; aliases: Record<string, string> }
-  activity: string | null
   inbox: { event: string; tool: string } | null
 }
 export type Experience = {

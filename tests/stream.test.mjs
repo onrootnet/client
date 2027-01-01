@@ -88,7 +88,7 @@ test('tool deliveries identify the sender and inbox event independently of the i
   assert.equal(count,3)
 })
 
-test('activity and pending inbox deliveries are independent, including reordered results', () => {
+test('pending inbox deliveries survive reordered results', () => {
   const settings = { ...defaults(owner), inbox: {event:owner+'/@inbox/events/ready',tool:owner+'/@inbox/tools/deliver'} }
   const render = entries => project(entries, owner, settings)
   const ready = index => observation(index,'emit',settings.inbox.event,{count:2})
@@ -96,26 +96,24 @@ test('activity and pending inbox deliveries are independent, including reordered
   const done = observation(9,'call',lineAddress(owner,7),true)
   const start = observation(1,'emit','@koopuluri/@π/events/react/start',null)
   const end = observation(10,'emit','@koopuluri/@π/events/react/end',null)
-  assert.equal(render([start,ready(2),call]).active,true)
   assert.equal(render([start,ready(2),call]).count,2)
   assert.equal(render([start,ready(2),call,done]).count,0)
   const state = render([start,ready(2),call,ready(8),done,end])
   assert.deepEqual(state.lines.map(line=>line.id), [1,2,7,8,9,10])
-  assert.deepEqual({...state,lines:[]},{lines:[],count:2,active:false,failure:null})
+  assert.deepEqual({...state,lines:[]},{lines:[],count:2})
   assert.equal(project([ready(2)],owner,settings,7).count,0)
 })
 
-test('only a failed reaction from the monitored agent sets the error until its next reaction', () => {
-  const event = settings.activity + '/events/react/'
-  const failure = observation(1,'emit',event+'end',{interrupted:false,failed:true,error:'model offline'})
-  const unrelated = observation(2,'emit','@other/events/react/start',null)
-  const start = observation(3,'emit',event+'start',null)
-  const interrupted = observation(4,'emit',event+'end',{interrupted:true})
-  assert.deepEqual({...render([failure]),lines:[]},{lines:[],count:0,active:false,failure:'model offline'})
-  assert.equal(render([failure,unrelated]).failure,'model offline')
-  assert.deepEqual({...render([failure,start]),lines:[]},{lines:[],count:0,active:true,failure:null})
-  assert.equal(render([failure,interrupted]).failure,null)
-  assert.equal(render([observation(5,'emit',event+'end',{failed:true})]).failure,'reaction failed')
+test('historical reaction events remain ordinary stream rows, not activity state', () => {
+  const event = settings.messaging.default + '/events/react/'
+  const start = observation(1,'emit',event+'start',null)
+  const failure = observation(2,'emit',event+'end',{failed:true,error:'model offline'})
+  const state = project([start,failure],owner,{...settings,viewer:owner})
+  assert.deepEqual(state.lines.map(line=>[line.kind,line.text]),[
+    ['detail',event+'start · null'],
+    ['detail',event+'end · failed true · error model offline']
+  ])
+  assert.deepEqual({...state,lines:[]},{lines:[],count:0})
 })
 
 test('references preserve gaps, creation and unicode addresses', () => {
@@ -129,10 +127,10 @@ test('relative references count visible lines and end at the current raw index',
   const message = 'ask @π'
   const { lines } = project([
     { index: 8, type: 'thought', content: message, metadata: {} },
-    action(9,'message',{to:settings.activity,message}),
+    action(9,'message',{to:settings.messaging.default,message}),
     observation(10,'message',lineAddress(owner,9),'delivered'),
     observation(11,'message','@π/stream[3]','one\ntwo'),
-    observation(12,'emit',settings.activity + '/events/react/end',null)
+    observation(12,'emit',settings.messaging.default + '/events/react/end',null)
   ], owner, {...settings, viewer: owner})
   const expand = text => expandRanges(text, draftRanges(text,owner,lines,13,false))
   const text = expand('@π ^2, ^1 and ^0')
@@ -141,7 +139,7 @@ test('relative references count visible lines and end at the current raw index',
   assert.equal(expand('^'),'^ (@koopuluri/stream[12-13])')
   assert.equal(expand(expand('^ and ^2')),expand('^ and ^2'))
   assert.equal(expand('see ^?'),'see ^ (@koopuluri/stream[12-13])?')
-  assert.deepEqual(submission(text,settings).recipients,[settings.activity])
+  assert.deepEqual(submission(text,settings).recipients,[settings.messaging.default])
   assert.equal(expand('^20'),'^20 (@koopuluri/stream[8-13])')
   assert.equal(draftRanges('^20',owner,lines,13,true)[0].target,null)
   for (const literal of ['2^3', 'x^20', '\\^20', '\\^', '^^', '^abc', '^2abc', 'https://site.org/^3']) {
@@ -162,7 +160,7 @@ test('context uses stream lines and keeps receipts and references', async () => 
   const text = 'ask @π'
   const rows = [
     {index:1,type:'thought',content:text,metadata:{}},
-    action(2,'message',{to:settings.activity,message:text}),
+    action(2,'message',{to:settings.messaging.default,message:text}),
     observation(3,'message',lineAddress(owner,2),'delivered'),
     action(4,'look',{target:'@π/stream[1]'}),
     {...observation(5,'look',lineAddress(owner,4),{reference:'@π/stream[1]'}),
@@ -206,7 +204,7 @@ test('the writer shows sent messages as distinct rows with delivery status and e
   failed.metadata.failed = true
   const rows = [
     {index:1,type:'thought',content:message,metadata:{}},
-    action(2,'message',{to:local.activity,message}),
+    action(2,'message',{to:local.messaging.default,message}),
     observation(3,'message',lineAddress(viewer,2),'delivered'),
     action(4,'grant',{}),
     action(5,'message',{to:'@other',message:'hello'}),
@@ -215,10 +213,10 @@ test('the writer shows sent messages as distinct rows with delivery status and e
   ]
   const { lines } = project(rows,viewer,local)
   assert.deepEqual(lines.map(line=>line.kind),['thought','sent','detail','action','sent','error','action'])
-  assert.equal(lines[0].deliveries[local.activity],'delivered')
-  assert.equal(lines[1].recipient,local.activity)
+  assert.equal(lines[0].deliveries[local.messaging.default],'delivered')
+  assert.equal(lines[1].recipient,local.messaging.default)
   assert.equal(lines[1].text,message)
-  assert.equal(lines[1].deliveries[local.activity],'delivered')
+  assert.equal(lines[1].deliveries[local.messaging.default],'delivered')
   assert.equal(lines[2].text,'delivered')
   assert.equal(lines[4].recipient,'@other')
   assert.equal(lines[4].text,'hello')
