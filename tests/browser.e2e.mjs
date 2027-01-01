@@ -99,7 +99,7 @@ test('browser writes, paginates, protects history and receives live messages thr
   assert(!('activity' in (await config.json()).settings))
   assert.equal((await fetch(link.origin+'/api/draft',{method:'PUT',headers:{...headers,origin:'https://example.org'}})).status,403)
   assert.equal((await fetch(link.origin+'/api/unknown',{headers})).status,404)
-  browser = await chromium.launch({executablePath:process.env.CHROME_PATH || (existsSync(chrome)?chrome:undefined),headless:true})
+  browser = await chromium.launch({chromiumSandbox:true,executablePath:process.env.CHROME_PATH || (existsSync(chrome)?chrome:undefined),headless:true})
   const page = await browser.newPage({viewport:{width:1080,height:740}})
   const errors = []
   page.on('pageerror', error=>{errors.push(error.message);console.error(error.message)})
@@ -208,6 +208,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.keyboard.insertText(' @π')
     await expect(send).toBeVisible()
     await expect(bubble).toHaveCSS('background-color','rgb(239, 246, 255)')
+    await expect(bubble).toHaveCSS('box-shadow','none')
     await expect(draft).toHaveCSS('color','rgb(32, 81, 131)')
     await centered(page)
     assert.deepEqual(await origin(),emptyOrigin.map(n=>n+16))
@@ -368,14 +369,22 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(sender).toHaveCSS('font-weight','540')
     await expect(sender).toHaveCSS('text-decoration-line','none')
     await expect(sender).toHaveCSS('cursor','pointer')
-    for (const pseudo of ['::before','::after']) {
-      const stamp = await incoming.evaluate((el,pseudo)=>{
+    async function messageMetadata(row, frame, wide = false) {
+      await expect(frame).toHaveCSS('box-shadow','none')
+      await expect(frame).toHaveCSS('border-width','0px')
+      await frame.hover()
+      const stamps = await row.evaluate(el=>['::before','::after'].map(pseudo=>{
         const style=getComputedStyle(el,pseudo)
-        return [style.fontSize,style.color,style.fontFamily]
-      },pseudo)
-      assert.deepEqual(stamp.slice(0,2),['13px','rgba(17, 17, 17, 0.2)'])
-      assert.match(stamp[2],/Geist Mono/)
+        return [style.fontSize,style.color,style.fontFamily,style.top,style.content,style.transform,style.height]
+      }))
+      const labels = [`[${await row.getAttribute('data-line')}]`,await row.getAttribute('data-start-time')]
+      for (const [i, [size,color,font,top,content,transform,height]] of stamps.entries()) {
+        assert.deepEqual([size,color,top,content],['13px','rgba(17, 17, 17, 0.5)',wide ? '16px' : '0px',JSON.stringify(labels[i])])
+        assert.match(font,/Geist Mono/)
+        assert.equal(transform,wide ? 'none' : `matrix(1, 0, 0, 1, 0, -${parseFloat(height)})`)
+      }
     }
+    await messageMetadata(incoming,incoming.locator('.block-frame'))
     await page.mouse.move(0,0)
     await expect(incoming).toHaveCSS('padding-bottom',await cm.locator('.thought').last().evaluate(el=>getComputedStyle(el).paddingBottom))
     await expect(page.locator('.inbox')).toHaveCount(0)
@@ -426,6 +435,11 @@ test('browser writes, paginates, protects history and receives live messages thr
     assert.equal(await receipt.evaluate(textLeft),await sent.evaluate(textLeft))
     await expect(sent).toHaveCSS('background-color','rgb(239, 246, 255)')
     await expect(sent).toHaveCSS('padding','16px')
+    await messageMetadata(cm.locator('.sent'),sent)
+    await page.setViewportSize({width:1440,height:740})
+    await messageMetadata(cm.locator('.sent'),sent,true)
+    await messageMetadata(incoming,incoming.locator('.block-frame'),true)
+    await page.setViewportSize({width:1080,height:740})
     await expect(sent.locator('button')).toHaveCount(0)
     await expect(cm.locator('.thought').filter({hasText:'ask @π hello'})).toHaveCount(0)
     const latestMessage = agent => agent.resolve([[0,null]]).findLast(row => row.metadata.function === 'message' && row.metadata.to)
@@ -968,7 +982,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     assert.equal(await fences.last().textContent(),snippet+'\n')
     await expect(fences.locator('b,a')).toHaveCount(0)
     await expect(savedReply.locator('p code')).toHaveText('example')
-    await expect(fences.first()).toHaveCSS('background-color','rgb(233, 232, 232)')
+    await expect(fences.first()).toHaveCSS('background-color','rgba(0, 0, 0, 0.02)')
     await expect(savedReply.locator('p code')).toHaveCSS('background-color','rgb(230, 229, 229)')
     // Enable an actual nested inbox only for this part of the fixture.
     const mailbox = host.agents.find(a=>a.address===inboxAddress)
