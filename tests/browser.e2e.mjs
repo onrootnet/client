@@ -362,7 +362,8 @@ test('browser writes, paginates, protects history and receives live messages thr
     const sent=cm.locator('.sent .outgoing')
     await expect(sent).toHaveText('ask @π hello')
     const receipt = cm.locator('.sent + .receipt')
-    await expect(receipt).toHaveText('delivered to @π')
+    await expect(receipt).toHaveText('delivered')
+    await expect(receipt).toHaveCSS('color','rgba(17, 17, 17, 0.4)')
     await expect(receipt).toHaveCSS('font-size','13px')
     await expect(receipt).toHaveCSS('font-family',/Geist Mono/)
     const receiptIndex = Number(await cm.locator('.sent').getAttribute('data-line')) + 1
@@ -788,7 +789,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     for (const pane of [left,top]) {
       const action = pane.locator(`.action-block[data-line="${replyIndex}"]`)
       const annotation = pane.locator(`.receipt[data-line="${replyIndex+1}"]`)
-      await expect(annotation).toHaveText('delivered to '+me.address)
+      await expect(annotation).toHaveText('delivered')
       await expect(annotation).toHaveCSS('font-family',/Geist Mono/)
       await expect(action).toHaveCSS('padding-bottom','3px')
     }
@@ -933,7 +934,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     second.act({function:'redirectMessages',args:{to:null}})
     const rowAt = i => cm.locator(`[data-line="${i}"]`)
     await expect(rowAt(routed+1)).toHaveText('delivered to @memory/@inbox via @memory')
-    await expect(rowAt(fallback+1)).toHaveText('delivered to @memory')
+    await expect(rowAt(fallback+1)).toHaveText('delivered')
     // Legacy receipt separated from its source by a different message action.
     const timestamp = new Date().toISOString()
     const legacyAction = () => owner.experience({type:'action',content:{function:'message',args:{to:pi.address,message:'old'}},metadata:{timestamp}})

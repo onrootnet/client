@@ -191,9 +191,9 @@ export function project(entries: Experience[], owner: string, settings: Settings
     const result = row('detail', event ? event + ' · ' + text : text)
     if (receipt && m.source === lineAddress(owner, source)) {
       result.receiptSource = source
-      if (m.deliveredTo) {
+      if (m.deliveredTo && m.via?.length) {
         const label = (address: string) => shortAddress(address, settings.viewer)
-        result.text = 'delivered to ' + label(m.deliveredTo) + (m.via?.length ? ' via ' + m.via.map(label).join(', ') : '')
+        result.text = 'delivered to ' + label(m.deliveredTo) + ' via ' + m.via.map(label).join(', ')
       }
     }
     const file = m.asset?.path?.match(/^stream\/assets\/(.+)$/)?.[1]

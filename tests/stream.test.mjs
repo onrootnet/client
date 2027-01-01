@@ -75,7 +75,7 @@ test('receipts use the original action address and incoming messages always rema
   assert.equal(failed[1].text,'@π — permission denied')
 })
 
-test('receipts show only recorded destinations and ordered redirects, relative to the viewer', () => {
+test('receipts name the destination only for redirects, relative to the viewer', () => {
   const viewer = '@someone', local = { ...settings, viewer }
   const source = lineAddress(owner, 10)
   const receipt = observation(12,'message',source,'delivered')
@@ -83,7 +83,7 @@ test('receipts show only recorded destinations and ordered redirects, relative t
   assert.equal(line().receiptSource,10)
   assert.equal(line().text,'delivered')
   receipt.metadata.deliveredTo = viewer + '/@π'
-  assert.equal(line().text,'delivered to @π')
+  assert.equal(line().text,'delivered')
   receipt.metadata.deliveredTo += '/@inbox'
   receipt.metadata.via = ['@other/@relay',viewer + '/@π']
   assert.equal(line().text,'delivered to @π/@inbox via @other/@relay, @π')

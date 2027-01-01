@@ -121,7 +121,7 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 
 .editor-host .detail, .editor-host .error { color: #797a73; overflow-wrap: anywhere; }
 .editor-host .error { color: #ae4032; }
-.editor-host .receipt { font: 400 13px/21px var(--stream-mono); letter-spacing: 0; }
+.editor-host .receipt { color: rgb(17 17 17 / 40%); font: 400 13px/21px var(--stream-mono); letter-spacing: 0; }
 .line-block:has(+ .receipt.adjacent) { padding-bottom: 3px; }
 .sent + .receipt.adjacent { padding-left: 16px; }
 .reference { background: var(--paper); color: var(--ink); border-radius: 10px; border: 1px solid var(--line); box-shadow: 0 6px 30px #171d1514; }
