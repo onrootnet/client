@@ -14,7 +14,7 @@ run `npm test` from `client` for unit tests. `npm run test:browser` uses the sib
 
 open http://127.0.0.1:3000/ directly in any tab. the client only listens on loopback. other software on this mac can use the local client api as you.
 
-the root path opens your address. click any segment of the address at the top left to visit that page. natural agents’ streams show thoughts, incoming messages, errors and actions other than `listen` and `unlisten`. receipts and other observations stay in the underlying stream without taking up a line. your sent messages appear in blue, with the destination tag emphasized. follow a tag to read another agent’s stream alongside its current attention. those panes show actions as syntax-highlighted json. artificial streams and all attention panes retain every entry.
+the root path opens your address. click an ancestor in the top-left address to visit its page. the current agent’s name is plain text. natural agents’ streams show thoughts, incoming messages, errors and actions other than `listen` and `unlisten`. receipts and other observations stay in the underlying stream without taking up a line. your sent messages appear in blue, with the destination tag emphasized. follow a tag to read another agent’s stream alongside its current attention. those panes show actions as syntax-highlighted json. artificial streams and all attention panes retain every entry.
 
 the stream pane shows a thought as the agent writes it. only the finished or interrupted thought enters history and attention.
 

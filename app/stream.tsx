@@ -235,7 +235,10 @@ export default function Stream() {
   const label = (settings?.viewer ?? '') + '/@π ' + activity.state + (activity.error ? ' — ' + activity.error : '')
   const navigation = <>
     <nav className="address" aria-label="current address">{parts.map((name, i) =>
-      <Fragment key={i}>/<a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a></Fragment>
+      <Fragment key={i}>
+        {i > 0 && '/'}
+        {i === parts.length - 1 ? name : <a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a>}
+      </Fragment>
     )}</nav>
     <div className="pi-feed">
       {settings?.inbox && inboxCount > 0 && <button className="inbox" disabled={!online || collecting} aria-keyshortcuts="Meta+Shift+P"
