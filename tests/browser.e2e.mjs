@@ -10,11 +10,9 @@ import { fileURLToPath } from 'node:url'
 import { AgentRuntime, creation } from '../../agent/src/index.ts'
 import { serve } from '../../agent/src/host.ts'
 import { defaults } from '../server.mjs'
-
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const silent = { async *streamModel() {} }
 const artificial = id => creation({ id, type: 'artificial', model: { provider: 'test', name: 'silent' } })
-
 test('browser writes, paginates, protects history and receives live messages through a real rootnet host', {timeout: 90000}, async t => {
   const temp = mkdtempSync(join(tmpdir(), 'stream-e2e-'))
   const dir = join(temp, '@root', '@koopuluri')
@@ -34,15 +32,20 @@ test('browser writes, paginates, protects history and receives live messages thr
   const inboxConfig = {event:inboxAddress+'/events/ready',tool:inboxAddress+'/tools/deliver'}
   inbox.act({function:'createTool',args:{id:'deliver',description:'collect',input:{},output:{},execute:'async () => true'}})
   inbox.act({function:'grant',args:{to:me.address,permission:'call',target:inboxConfig.tool}})
+  // serve() requires exactly one natural root. Use a second, model-less
+  // root with real grants and override only its creation type in the browser.
+  const reader = setup.create(join(temp,'@root','@reader'),[creation({id:'reader',type:'artificial',model:null})])
+  reader.act({function:'grant',args:{to:me.address,permission:'look',target:reader.address+'/stream'}})
+  reader.act({function:'grant',args:{to:me.address,permission:'listen',target:reader.address+'/events/experience/end'}})
   const settings = defaults(me.address)
   delete settings.messaging.aliases.memory // resolve this child through the session
   assert(!('activity' in settings))
-  settings.activity = pi.address // legacy launch settings
+  settings.activity = memory.address // legacy setting must not change the target
   settings.pageSize = 24
   mkdirSync(join(dir,'.client'))
   writeFileSync(join(dir,'.client','settings.json'), JSON.stringify(settings))
   await setup.idle()
-  for (let i=0;i<56;i++) me.thought(i===18 ? '![earlier.svg](assets/earlier.svg)' : 'thought ' + i)
+  for (let i=0;i<56;i++) me.thought(i===8 ? '![earlier.svg](assets/earlier.svg)' : 'thought ' + i)
   const savedIndex = me.thought('saved thought')
   await setup.stop()
   const release = Promise.withResolvers()
@@ -99,14 +102,19 @@ test('browser writes, paginates, protects history and receives live messages thr
   assert(!('activity' in (await config.json()).settings))
   assert.equal((await fetch(link.origin+'/api/draft',{method:'PUT',headers:{...headers,origin:'https://example.org'}})).status,403)
   assert.equal((await fetch(link.origin+'/api/unknown',{headers})).status,404)
+  assert.equal((await fetch(link.origin+'/api/tree',{headers})).status,404)
   browser = await chromium.launch({chromiumSandbox:true,executablePath:process.env.CHROME_PATH || (existsSync(chrome)?chrome:undefined),headless:true})
   const page = await browser.newPage({viewport:{width:1080,height:740}})
   const errors = []
   page.on('pageerror', error=>{errors.push(error.message);console.error(error.message)})
   page.on('console', msg=>{ if(msg.type()==='error') console.error(msg.text().slice(0,300)) })
   try {
-    const streamReads = []
-    page.on('request',req=>{ if (req.url().includes('/api/stream?')) streamReads.push(req.url()) })
+    const eventRequests = [], treeRequests = []
+    page.on('request',req=>{
+      const url = new URL(req.url())
+      if (url.pathname==='/api/events') eventRequests.push([req.method(),url.searchParams.get('activity'),url.searchParams.get('thoughts')])
+      if (url.pathname==='/api/tree') treeRequests.push(req.url())
+    })
     await page.goto(link.origin, {waitUntil:'domcontentloaded',timeout:40000})
     const cm=page.locator('.history'), draft=page.locator('.writer .draft')
     const writer=page.locator('.writer .cm-content'), bubble=page.locator('.composer')
@@ -132,18 +140,17 @@ test('browser writes, paginates, protects history and receives live messages thr
       const lineHeight = await current.locator('.writer .draft').evaluate(el=>parseFloat(getComputedStyle(el).lineHeight))
       assert(Math.abs(arrow.y+arrow.height/2-(text.y+text.height-lineHeight/2))<1)
     }
-    const tree=page.locator('.tree')
-    const root=tree.locator('.agent-row[aria-current]')
-    const caret=root.getByRole('button')
+    const root=page.locator('.address'), dot=page.locator('.activity')
+    const activitySubscriptions=()=>owner.subscriptions.filter(s=>s.event.startsWith(pi.address+'/events/react/'))
     async function layout(current=page) {
-      const menu=await current.locator('.tree').boundingBox()
+      const menu=await current.locator('.address').boundingBox()
       assert.deepEqual([menu.x,menu.y],[0,0])
       const canvas=await current.locator('.canvas').boundingBox()
       const width=current.viewportSize().width
       for (const column of [current.locator('.history [data-line]').last(),current.locator('.composer')]) {
         const rect=await column.boundingBox()
         assert(Math.abs(rect.x+rect.width/2-width/2)<1,'centered on the viewport at '+width)
-        assert(menu.width<=rect.x || menu.height<=canvas.y,'tree clear of the scroll surface at '+width)
+        assert(menu.height<=canvas.y,'address clear of the scroll surface at '+width)
       }
     }
     const box=page.locator('.canvas')
@@ -165,19 +172,21 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(page.locator('.address')).toHaveText('/'+me.address)
     assert.equal(new URL(page.url()).pathname, '/' + me.address)
     await expect(cm).toContainText('saved thought')
-    assert.deepEqual(streamReads,[]) // no inbox, so no scan of earlier history
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
+    assert.deepEqual(eventRequests.at(-1),['GET',pi.address,null])
+    assert.deepEqual(activitySubscriptions().map(s=>s.event).sort(),['end','start'].map(n=>pi.address+'/events/react/'+n))
     await expect(cm.locator('.thought').filter({hasText:/^thought 3$/})).toHaveCount(0)
-    await expect(caret).toHaveAttribute('aria-expanded','true')
-    await expect(tree.locator('.agent-row')).toHaveCount(3)
-    await expect(page.locator('.tree-toggle,.corner,.scrim')).toHaveCount(0)
-    await expect(root).toHaveText('/'+me.address)
-    await expect(root).toHaveCSS('background-color','rgba(0, 0, 0, 0)')
-    for (const link of await tree.locator('a').all()) {
-      await expect(link).toHaveCSS('font-weight','400')
-      await expect(link).toHaveCSS('color','rgb(17, 17, 17)')
-    }
+    await expect(page.locator('.tree,.agent-row')).toHaveCount(0)
+    await expect(root.locator('a')).toHaveAttribute('href','/'+me.address)
+    await expect(root.locator('a')).toHaveCSS('font-weight','400')
+    await expect(root.locator('a')).toHaveCSS('color','rgb(17, 17, 17)')
+    await root.locator('a').hover()
+    await expect(root.locator('a')).toHaveCSS('text-decoration-color','rgba(17, 17, 17, 0.35)')
+    const corner=await dot.boundingBox()
+    assert(corner.x>1030 && corner.y>690)
     await layout()
-    await atY(48)
+    const restingY=(await box.boundingBox()).y+48
+    await atY(restingY)
     const savedThought=cm.locator('[data-line="'+savedIndex+'"]')
     await expect(bubble).toHaveAttribute('data-mode','empty')
     await expect(bubble.locator('button')).toHaveCount(0)
@@ -189,7 +198,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     const origin=async()=>{const {x,y}=await draft.boundingBox(); return [x,y]}
     await box.hover()
     await page.mouse.wheel(0,-260)
-    await atY(308)
+    await atY(restingY+260)
     const emptyOrigin=await origin()
     async function checkSpacing() {
       await expect.poll(async()=>{
@@ -273,50 +282,24 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.keyboard.press('Meta+a')
     await page.keyboard.press('Backspace')
     await expect(draft).toHaveText('')
-    await page.keyboard.press('Meta+b')
-    await expect(caret).toHaveAttribute('aria-expanded','true')
-    const dot=page.locator('.agent-row').filter({hasText:'@π'}).locator('.activity')
-    const beforeActivity = owner.stream.length
+    // Separate the preceding deletion from the typing undo group (CodeMirror: 500ms).
+    await page.waitForTimeout(550)
+    const beforeActivity = await origin()
+    const beforeRows = await cm.locator('[data-line]').count()
     peer.observe('start')
     await expect(dot).toHaveAttribute('data-state','active')
+    await expect(dot).toHaveCSS('animation-name','breathe')
     release.resolve()
     await expect(dot).toHaveAttribute('data-state','idle')
     peer.observe('simulate failure')
     await expect(dot).toHaveCSS('background-color','rgb(212, 60, 50)')
-    await expect(dot).toHaveAttribute('title',pi.address+' failed')
-    assert.equal(owner.stream.length,beforeActivity)
-    assert.equal(owner.subscriptions.length,0)
-    await page.route('**/api/tree',route=>route.fulfill({status:503,json:{error:'unavailable'}}))
-    await expect(dot).toHaveAttribute('data-state','offline')
-    await caret.click()
-    const own=root.locator('.activity').first()
-    const summary=root.locator('.address ~ .activity')
-    await expect(own).toHaveAttribute('title',me.address+' offline')
-    await expect(summary).toHaveCount(0)
-    await page.unroute('**/api/tree')
-    await expect(summary).toHaveAttribute('title',pi.address+' failed')
-    await expect(own).toHaveAttribute('data-state','idle')
-    const active=address=>({address,active:true,reacting:true})
-    const hidden=inboxAddress+'/@nested'
-    await page.route('**/api/tree',route=>route.fulfill({json:[
-      {address:me.address,active:true},{address:memory.address,active:true},active(inboxAddress),
-      {address:hidden,active:true,failed:true},{...active(memory.address+'/@retired'),active:false},active(pi.address)
-    ]}))
-    await expect(summary).toHaveCount(3)
-    assert.deepEqual(await summary.evaluateAll(dots=>dots.map(d=>d.title)),[inboxAddress+' active',hidden+' failed',pi.address+' active'])
-    await layout()
-    await caret.click()
-    await expect(summary).toHaveCount(0)
-    const branch=tree.locator('.agent-row').filter({hasText:'@memory'})
-    await expect(branch.locator('.activity')).toHaveCount(3)
-    await branch.getByRole('button').click()
-    await expect(branch.locator('.activity')).toHaveCount(1)
-    await expect(tree.locator('.agent-row').filter({hasText:'@inbox'}).locator('.activity')).toHaveCount(2)
+    await expect(dot).toHaveAttribute('title',pi.address+' failed — invalid json in model action')
+    assert.deepEqual(await origin(),beforeActivity)
+    assert.equal(await cm.locator('[data-line]').count(),beforeRows)
     for (const width of [1440,800,799,390,1080]) {
       await page.setViewportSize({width,height:740})
       await layout()
     }
-    await page.unroute('**/api/tree')
     await expect(dot).toHaveAttribute('data-state','failed')
     await expect(writer).toBeFocused()
     await page.keyboard.insertText('a draft')
@@ -346,8 +329,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(draft).toHaveText('a draft')
     await page.reload({waitUntil:'domcontentloaded'})
     await expect(draft).toHaveText('a draft')
-    await expect(dot).toHaveAttribute('data-state','failed')
-    await expect(dot).toHaveAttribute('title',pi.address+' failed')
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
     assert.deepEqual(failures,['invalid json in model action'])
     peer.observe('new reaction')
     await expect(dot).toHaveAttribute('data-state','idle')
@@ -376,14 +358,14 @@ test('browser writes, paginates, protects history and receives live messages thr
       await expect(frame).toHaveCSS('border-width','0px')
       // Settle scrolling after a pane resize before measuring hover alone.
       await frame.hover({trial:true})
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
       await page.mouse.move(0,0)
       const before = await row.boundingBox()
       await page.mouse.move(before.x+10,before.y+20)
       assert.deepEqual(await row.boundingBox(),before)
       const {stamps, start, end, time} = await row.evaluate(el=>{
         const area = el.closest('.cm-scroller, .canvas').getBoundingClientRect()
-        const tree = document.querySelector('.tree').getBoundingClientRect()
-        const start = Math.max(area.left,tree.bottom > area.top ? tree.right : 0)
+        const start = area.left
         const line = el.dataset.line
         el.dataset.line = '18701'
         const stamps = ['::before','::after'].map(pseudo=>{
@@ -435,24 +417,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(page.locator('[data-receipt="delivered"]')).toHaveCount(1)
     const sent=cm.locator('.sent .outgoing')
     await expect(sent).toHaveText('ask @π hello')
-    const receipt = cm.locator('.sent + .receipt')
-    await expect(receipt).toHaveText('delivered')
-    await expect(receipt).toHaveCSS('color','rgba(17, 17, 17, 0.4)')
-    await expect(receipt).toHaveCSS('font-size','13px')
-    await expect(receipt).toHaveCSS('font-family',/Geist Mono/)
-    const receiptIndex = Number(await cm.locator('.sent').getAttribute('data-line')) + 1
-    await expect(receipt).toHaveAttribute('data-line',String(receiptIndex))
-    const stamp = owner.stream.read(receiptIndex).metadata.timestamp
-    const time = await page.evaluate(t=>new Date(t).toTimeString().slice(0,8),stamp)
-    await expect(receipt).toHaveAttribute('data-start-time',time)
-    const frame = await sent.boundingBox()
-    assert.equal((await receipt.boundingBox()).y - frame.y - frame.height,3)
-    const textLeft = el => {
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      return range.getClientRects()[0].left
-    }
-    assert.equal(await receipt.evaluate(textLeft),await sent.evaluate(textLeft))
+    await expect(cm.locator('.receipt')).toHaveCount(0)
     await expect(sent).toHaveCSS('background-color','rgb(239, 246, 255)')
     await expect(sent).toHaveCSS('padding','16px')
     for (const width of [1440,800,390,1080]) {
@@ -528,7 +493,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect.poll(displacement).toBeLessThan(1)
     await expect(draft).not.toBeInViewport()
     await box.evaluate(el=>{el.scrollTop=el.scrollHeight})
-    await atY(48)
+    await atY(restingY)
     const relay = cm.locator('.bubble-block.assistant').filter({hasText:'while reading'})
     await expect(relay.locator('.message-text p')).toHaveText(['@π: @π', 'while reading'])
     await expect(relay.locator('.message-author')).toHaveText('@π')
@@ -547,7 +512,8 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(draft).toBeInViewport({ratio:1})
     await expect.poll(draftY).toBeGreaterThan(680)
     await cm.locator('a.line-link').last().click()
-    await expect.poll(()=>page.evaluate(()=>getSelection().toString())).toContain('type natural')
+    await expect(page.locator('dialog.reference[open]')).toContainText('natural')
+    await page.getByRole('button',{name:'close reference'}).click()
     // A failure does not restore the draft or prevent delivery to the other tags.
     await draft.click()
     await page.keyboard.insertText('ask  later')
@@ -636,37 +602,44 @@ test('browser writes, paginates, protects history and receives live messages thr
     await draft.click()
     await page.keyboard.press('Meta+a')
     await page.keyboard.press('Backspace')
-    // Previewing and sending a range beyond the loaded page never fetch older rows.
+    // Count visible lines, including prior sends and errors but not receipts or activity.
+    const visible=()=>owner.resolve([[0,null]]).filter(e=>e.type==='thought' ||
+      (e.type==='action' ? !['listen','unlisten'].includes(e.content.function) :
+        e.metadata.failed || (e.metadata.function==='message' && e.metadata.to)))
+    const from=n=>visible().at(-n).index
     const historyReads = []
     const trackHistory = req => { if (req.url().includes('/api/read?')) historyReads.push(req.url()) }
     page.on('request',trackHistory)
     await draft.click()
-    await page.keyboard.type('see ^3')
+    await page.keyboard.type('see ^6')
     const preview = draft.locator('.range-preview')
     const range = (first,last) => '@koopuluri/stream[' + first + '-' + last + ']'
-    await expect(draft).toHaveText('see ^3')
-    await expect(preview).toHaveAttribute('title',range(owner.stream.length-3,owner.stream.length))
-    peer.act({function:'message',args:{to:me.address,message:'arrival while typing'}})
-    await expect(preview).toHaveAttribute('title',range(owner.stream.length-3,owner.stream.length))
+    await expect(draft).toHaveText('see ^6')
+    await expect(preview).toHaveAttribute('title',range(from(6),owner.stream.length))
+    peer.act({function:'message',args:{to:me.address,message:'arrival while typing'},reactToResult:false})
+    await expect(preview).toHaveAttribute('title',range(from(6),owner.stream.length))
+    const first=from(60), previewY=await draftY()
+    assert(first<owner.stream.length-60)
     await page.keyboard.type('0')
-    await expect(preview).toHaveAttribute('title',range(owner.stream.length-30,owner.stream.length))
+    await expect(preview).toHaveAttribute('title',range(first,owner.stream.length))
+    await atY(previewY)
     await page.keyboard.press('Backspace')
-    await expect(draft).toHaveText('see ^3')
+    await expect(draft).toHaveText('see ^6')
     await page.keyboard.type('0 @π @memory')
-    await expect(draft).toHaveText('see ^30 @π @memory')
+    await expect(draft).toHaveText('see ^60 @π @memory')
     const index = owner.stream.length
-    assert.equal(await cm.locator('[data-line="'+(index-30)+'"]').count(),0)
+    await expect(cm.locator(`[data-line="${first}"]`)).toBeAttached()
     await page.keyboard.press('Enter')
-    const expanded = 'see ^30 ('+range(index-30,index)+') @π @memory'
+    const expanded = 'see ^60 ('+range(first,index)+') @π @memory'
     await expect.poll(()=>latestMessage(peer).content).toBe(expanded)
     await expect.poll(()=>latestMessage(second).content).toBe(expanded)
     assert.equal(owner.stream.read(index).content.args.message,expanded)
     const saved = cm.locator('[data-line="'+index+'"]')
-    await expect(saved).toHaveText('see ^30 @π @memory')
-    await expect(saved.locator('a.line-link')).toHaveAttribute('title',range(index-30,index))
-    await expect(saved.locator('a.line-link')).toHaveAttribute('href',range(index-30,index))
+    await expect(saved).toHaveText('see ^60 @π @memory')
+    await expect(saved.locator('a.line-link')).toHaveAttribute('title',range(first,index))
+    await expect(saved.locator('a.line-link')).toHaveAttribute('href',range(first,index))
     page.off('request',trackHistory)
-    assert.deepEqual(historyReads,[])
+    assert(historyReads.length>0)
     // Another entry may arrive between preview and the actual append.
     const guarded = '**/api/action?expectedIndex=*'
     await page.route(guarded,async route=>{
@@ -675,7 +648,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     },{times:1})
     await page.keyboard.insertText('@π ^')
     await expect(preview).toHaveText('^')
-    await expect(preview).toHaveAttribute('title',range(owner.stream.length-1,owner.stream.length))
+    await expect(preview).toHaveAttribute('title',range(from(1),owner.stream.length))
     await page.keyboard.press('Enter')
     await expect.poll(()=>latestMessage(peer).content).toMatch(/^@π \^ \(@koopuluri\/stream\[/)
     const arrival = start + recorded().findIndex(e=>e.content==='arrived during send')
@@ -812,7 +785,9 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(page.locator('[contenteditable=true], .draft')).toHaveCount(0)
     const left = page.locator('.pane.stream'), top = page.locator('.pane.attention')
     const panes=await page.locator('.agent-panes').boundingBox()
-    assert(panes.x>=(await tree.boundingBox()).width)
+    assert(panes.y>=(await root.boundingBox()).height)
+    assert.deepEqual(eventRequests.at(-1),['POST',pi.address,'1'])
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
     assert.equal(panes.x+panes.width/2,page.viewportSize().width/2)
     const resultLink = left.locator('.detail[data-line="' + (unchanged - 1) + '"] .line-link')
     await expect(resultLink).toHaveAttribute('href', pi.address+'/stream['+remembered+']')
@@ -888,6 +863,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     // advances neither the agent stream nor the viewer's look history.
     peer.observe('stream test')
     await expect(left).toContainText('checking')
+    await expect(dot).toHaveAttribute('title',pi.address+' active')
     const next = peer.stream.length
     await expect(top).not.toContainText('checking')
     more.resolve()
@@ -899,7 +875,9 @@ test('browser writes, paginates, protects history and receives live messages thr
     await other.goto(page.url())
     const otherStream = other.locator('.pane.stream')
     await expect(otherStream).toContainText('checking the logs')
+    await expect(other.locator('.activity')).toHaveAttribute('title',pi.address+' active')
     commit.resolve()
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
     await expect(top).toContainText('checking the logs')
     for (const pane of [left, otherStream]) {
       await expect(pane.locator('.thought').filter({hasText:'checking the logs'})).toHaveCount(1)
@@ -928,12 +906,15 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(cm).toBeVisible()
     peer.thought('still listening')
     await expect(other.locator('.pane.stream')).toContainText('still listening')
-    await expect(cm.locator('.detail').filter({hasText:'/events/experience/end · index '}).last()).toBeAttached()
+    await expect(cm.locator('.detail,.receipt')).toHaveCount(0)
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
+    const sharedActivity = activitySubscriptions().map(s=>s.index)
+    assert.equal(sharedActivity.length,2)
     assert.equal(subscriptions()[0].index,sub)
     await other.close()
     await expect.poll(()=>subscriptions().length).toBe(0)
     assert(visited().some(e=>e.content?.function==='unlisten' && e.content.args.index===sub))
-    assert.equal(owner.subscriptions.length,0)
+    assert.deepEqual(activitySubscriptions().map(s=>s.index),sharedActivity)
     await expect(draft).toContainText('continuing @π')
     await expect(send).toBeVisible()
     const manual = owner.act({function:'listen',args:{event}})
@@ -947,20 +928,60 @@ test('browser writes, paginates, protects history and receives live messages thr
     assert.equal(subscriptions()[0].index,manual)
     owner.act({function:'unlisten',args:{index:manual}})
     assertNoLooks()
+    // A visited natural history must skip both a hidden tail and a hidden
+    // middle page. Attention continues to show the underlying observations.
+    const remote = host.agents.find(a=>a.address===reader.address)
+    remote.thought('before the hidden pages')
+    for(let i=0;i<settings.pageSize*2;i++) remote.observe('middle bookkeeping '+i)
+    for(let i=0;i<settings.pageSize;i++) remote.thought('visible history '+i)
+    for(let i=0;i<settings.pageSize*2;i++) remote.observe('tail bookkeeping '+i)
+    const creationRead = url => url.pathname==='/api/read' && url.searchParams.get('target')===reader.address+'/stream[0]'
+    await page.route(creationRead,async route=>{
+      const response=await route.fetch()
+      const rows=await response.json()
+      rows[0].content.type='natural'
+      await route.fulfill({response,json:rows})
+    })
+    await page.goto(link.origin+'/'+reader.address)
+    await expect(left).toContainText('visible history 23')
+    await expect(left).not.toContainText('bookkeeping')
+    await expect(top).toContainText('tail bookkeeping 47')
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
+    const visitedBox=left.locator('.cm-scroller')
+    await expect.poll(()=>visitedBox.evaluate(el=>el.scrollTop)).toBeGreaterThan(80)
+    await visitedBox.evaluate(el=>{el.scrollTop=0})
+    await expect(left).toContainText('before the hidden pages')
+    await expect(left).not.toContainText('bookkeeping')
+    await visitedBox.evaluate(el=>{el.scrollTop=el.scrollHeight})
+    remote.observe('live bookkeeping')
+    remote.thought('after the hidden pages')
+    await expect(top).toContainText('live bookkeeping')
+    await expect(left).toContainText('after the hidden pages')
+    await expect(left).not.toContainText('live bookkeeping')
+    await page.unroute(creationRead)
+    await page.goto(link.origin)
+    await expect(cm).toBeVisible()
     // A full page of looks, followed by earlier history with tall replies.
     for (let i=0;i<30;i++) {
       owner.thought('note '+i)
       peer.act({function:'message',args:{to:me.address,message:'reply '+i+'\n\n'+
         'wrapped message text '.repeat(i%6===0 ? 420 : 32)},reactToResult:false})
     }
-    for (let i=0;i<settings.pageSize/2;i++) {
-      owner.act({function:'look',args:{target:me.address+'/stream[0]'},reactToResult:false})
+    // Scrolling must continue past a whole page with no visible experiences.
+    const hiddenPage = () => {
+      for (let i=0;i<settings.pageSize*2;i++) owner.observe('hidden '+i)
     }
+    hiddenPage()
+    const looks=[]
+    for (let i=0;i<10;i++) {
+      looks.push(owner.act({function:'look',args:{target:me.address+'/stream[0]'},reactToResult:false}))
+    }
+    hiddenPage()
     await page.reload()
-    await expect(cm.locator('.action-block')).toHaveCount(settings.pageSize/2)
-    await expect(cm.locator('.detail .line-link')).toHaveCount(settings.pageSize/2)
+    await expect(cm.locator('.action-block')).toHaveCount(looks.length)
+    await expect(cm.locator('.detail .line-link')).toHaveCount(0)
     const ids=()=>cm.locator('[data-line]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.line)))
-    assert.deepEqual(await ids(),Array.from({length:settings.pageSize},(_,i)=>owner.stream.length-settings.pageSize+i))
+    assert.deepEqual(await ids(),looks)
     await expect(draft).toBeInViewport()
     await box.hover()
     await page.mouse.wheel(0,-540)
@@ -987,7 +1008,6 @@ test('browser writes, paginates, protects history and receives live messages thr
     assert(drift < 2,'scroll drift of '+drift+'px')
     await expect(cm).toContainText('reply 29')
     await expect(cm.locator('.message-text').filter({hasText:'reply 29'})).not.toBeInViewport()
-
     // A compact action in a saved reply should read like a stream action after refresh.
     const sample = {function:'message', args:{to:pi.address,message:'long line '.repeat(40)}}
     const snippet = '  echo "<b>@π</b> & https://example.org/' + 'x'.repeat(120) + '"'
@@ -1023,15 +1043,17 @@ test('browser writes, paginates, protects history and receives live messages thr
     owner.act({function:'activateSubagent',args:{target:inboxAddress}})
     second.act({function:'redirectMessages',args:{to:null}})
     const rowAt = i => cm.locator(`[data-line="${i}"]`)
-    await expect(rowAt(routed+1)).toHaveText('delivered to @memory/@inbox via @memory')
-    await expect(rowAt(fallback+1)).toHaveText('delivered')
+    for (const id of [routed,fallback]) {
+      await expect(rowAt(id).locator('[data-receipt=delivered]')).toBeAttached()
+      await expect(rowAt(id+1)).toHaveCount(0)
+    }
     // Legacy receipt separated from its source by a different message action.
     const timestamp = new Date().toISOString()
     const legacyAction = () => owner.experience({type:'action',content:{function:'message',args:{to:pi.address,message:'old'}},metadata:{timestamp}})
     const old = legacyAction(), intervening = legacyAction()
     const legacy = owner.experience({type:'observation',content:'delivered',metadata:{timestamp,function:'message',source:me.address+'/stream['+old+']'}},'passive')
-    await expect(rowAt(legacy)).toHaveText('delivered')
-    await expect(rowAt(legacy)).toHaveCSS('font-size','13px')
+    await expect(rowAt(old).locator('[data-receipt=delivered]')).toBeAttached()
+    await expect(rowAt(legacy)).toHaveCount(0)
     await expect(rowAt(intervening)).toHaveCSS('padding-bottom',await rowAt(old).evaluate(el=>getComputedStyle(el).paddingBottom))
     owner.act({function:'listen',args:{event:inboxConfig.event}})
     const ready = count => mailbox.act({function:'emit',args:{event:'ready',payload:{count}}})
@@ -1041,16 +1063,11 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.reload()
     const badge=page.locator('.inbox')
     await expect(badge).toHaveText('3')
-    assert.deepEqual(await ids(),Array.from({length:settings.pageSize},(_,i)=>owner.stream.length-settings.pageSize+i))
+    assert((await ids()).every(id=>owner.stream.read(id).type==='thought'))
     await layout()
-    await page.getByRole('button',{name:'children of @memory'}).click()
-    await expect(page.locator('.agent-row .inbox')).toHaveCount(0)
-    await layout()
-    const mailboxLink=page.locator('.tree').getByRole('link',{name:'@inbox'})
-    await expect(mailboxLink).toHaveAttribute('href','/'+inboxAddress)
     await badge.click()
     await expect(badge).toHaveCount(0)
-    await expect(tree).toBeVisible()
+    await expect(root).toBeVisible()
     ready(2)
     await expect(badge).toHaveText('2')
     await draft.click()
@@ -1060,18 +1077,22 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(badge).toHaveCount(0)
     const calls=owner.resolve([[0,null]]).filter(e=>e.type==='action' && e.content.function==='call' && e.content.args.tool===inboxConfig.tool)
     assert.equal(calls.length,2)
-    await mailboxLink.click()
-    await expect(page.locator('.address')).toHaveText('/'+inboxAddress)
-    await expect(page.locator('.tree .agent-row')).toHaveCount(1)
+    await page.goto(link.origin+'/'+inboxAddress)
+    await expect(root.locator('a')).toHaveCount(3)
+    await expect(root.getByRole('link',{name:'@inbox'})).toHaveAttribute('href','/'+inboxAddress)
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
+    peer.observe('simulate failure')
+    await expect(dot).toHaveAttribute('title',pi.address+' failed — invalid json in model action')
+    peer.observe('recovered')
+    await expect(dot).toHaveAttribute('title',pi.address+' idle')
     await expect(root).toHaveText('/'+inboxAddress)
     await expect(root.getByRole('link',{name:'@memory'})).toHaveAttribute('href','/'+memory.address)
     await page.locator('.address').getByRole('link',{name:me.address,exact:true}).click()
     await expect(draft).toBeVisible()
     await expect(badge).toHaveCount(0)
-    // A failed save must survive navigation even with tree polling unavailable.
+    // A failed save must survive navigation.
     await page.emulateMedia({reducedMotion:'reduce'})
     await expect(bubble).toHaveCSS('transition-duration','0s')
-    await page.route('**/api/tree',route=>route.fulfill({status:503,json:{error:'unavailable'}}))
     const diskDraft=()=>JSON.parse(readFileSync(join(dir,'.client/drafts.json'))).draft
     const tabDraft=()=>page.evaluate(key=>sessionStorage.getItem(key),'draft:'+me.address)
     const previousDraft=diskDraft()
@@ -1131,14 +1152,15 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(writer).toBeVisible()
     assert.equal(await tabDraft(),null)
     await expect(page.locator('.notice')).toHaveCount(0)
-    await page.unroute('**/api/tree')
+    // Give the touch viewport a full page of visible history before scrolling.
+    for (let i=0;i<settings.pageSize;i++) owner.thought(`touch history ${i}`)
     const touch=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:390,height:844}})
     touch.on('pageerror',error=>errors.push(error.message))
     await touch.goto(link.origin)
     const touchDraft=touch.locator('.writer .draft')
     await touchDraft.tap()
     await touch.evaluate(()=>document.fonts.ready)
-    await expect(touch.locator('.agent-row')).toHaveCount(3)
+    await expect(touch.locator('.address')).toHaveText('/'+me.address)
     await layout(touch)
     assert((await touch.locator('.composer').boundingBox()).width >= 340)
     const latestY=(await touchDraft.boundingBox()).y
@@ -1171,9 +1193,19 @@ test('browser writes, paginates, protects history and receives live messages thr
     await touch.getByRole('button',{name:'send message'}).tap()
     await expect.poll(()=>latestMessage(second)?.content).toBe('touch message @memory')
     await expect(touchDraft).toHaveText('')
+    await expect(touch.locator('.activity')).toHaveAttribute('title',pi.address+' idle')
+    const lastPair=activitySubscriptions().map(s=>s.index)
+    assert.equal(lastPair.length,2)
     await touch.close()
+    peer.observe('simulate failure')
+    await expect(dot).toHaveAttribute('data-state','failed')
+    assert.deepEqual(activitySubscriptions().map(s=>s.index),lastPair)
+    assert.deepEqual(treeRequests,[])
     assert.deepEqual(errors,[])
+    await page.close()
+    await expect.poll(()=>activitySubscriptions().length).toBe(0)
   } catch (error) {
+    if (page.isClosed()) throw error
     console.error((await page.locator('body').innerText()).slice(-700))
     await page.screenshot({path:join(tmpdir(),'rootnet-browser-failure.png')})
     throw error

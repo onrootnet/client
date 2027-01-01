@@ -29,4 +29,4 @@ export type Line = {
   deliveries?: Record<string, 'saved' | 'delivered' | 'failed'>
 }
 export type ClientConfig = { address: string; settings: Settings; draft: string }
-export type AgentPage = { live?: Experience; stream: Experience[]; attention: Experience[] }
+export type AgentPage = { type: 'natural' | 'artificial'; live?: Experience; stream: Experience[]; attention: Experience[] }

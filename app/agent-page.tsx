@@ -8,8 +8,8 @@ type Shared = {
   link: (target: string) => void
 }
 
-function Pane({ title, lines, settings, link, first, older }: Shared & {
-  title: string; lines: Line[]; first?: number; older?: () => Promise<void>
+function Pane({ title, lines, settings, link, first, older, natural }: Shared & {
+  title: string; lines: Line[]; first?: number; natural?: boolean; older?: () => Promise<void>
 }) {
   const host = useRef<HTMLDivElement>(null)
   const reader = useRef<ReturnType<typeof makeReader> | null>(null)
@@ -36,13 +36,17 @@ function Pane({ title, lines, settings, link, first, older }: Shared & {
     const box = reader.current!.view.scrollDOM
     function scroll() { if (box.scrollTop < 80) earlier() }
     function wheel(event: WheelEvent) { if (event.deltaY < 0 && box.scrollTop === 0) earlier() }
+    // A fully hidden page produces no scroll event. Keep fetching while
+    // the viewport still reaches the top, including on touch screens.
+    const frame = natural && first ? requestAnimationFrame(scroll) : undefined
     box.addEventListener('scroll', scroll)
     box.addEventListener('wheel', wheel, { passive: true })
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
       box.removeEventListener('scroll', scroll)
       box.removeEventListener('wheel', wheel)
     }
-  }, [first, older, settings, title, link])
+  }, [first, older, settings, title, link, natural])
 
   return <section className={'pane ' + title} aria-label={title}>
     <header className="pane-bar"><h2>{title}</h2></header>
@@ -56,10 +60,10 @@ export function AgentPanes({ page, settings, address, older, link }: Shared & {
 }) {
   const shared = { settings, link }
   // Reuse the committed lines while a single live thought is growing.
-  const stream = useMemo(() => agentLines(page.stream, address, settings), [page.stream, address, settings])
-  const attention = useMemo(() => agentLines(page.attention, address, settings, true), [page.attention, address, settings])
+  const stream = useMemo(() => agentLines(page.stream, address, settings, page.type), [page.stream, page.type, address, settings])
+  const attention = useMemo(() => agentLines(page.attention, address, settings, 'attention'), [page.attention, address, settings])
   return <div className="agent-panes">
-    <Pane {...shared} title="stream" first={page.stream[0].index} older={older}
+    <Pane {...shared} title="stream" natural={page.type === 'natural'} first={page.stream[0].index} older={older}
       lines={page.live ? stream.concat(agentLines([page.live], address, settings)) : stream} />
     <Pane {...shared} title="attention" lines={attention} />
   </div>

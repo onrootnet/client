@@ -1,11 +1,10 @@
 'use client'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { History, jump, type HistoryActions } from './history'
-import { Tree } from './tree'
 import { canvas } from '../lib/canvas'
 import { draftStore } from '../lib/draft'
-import { Connection } from '../lib/connection'
+import { Connection, type Activity } from '../lib/connection'
 import { makeEditor } from '../lib/editor'
 import { agentAddress, lineAddress, parseReference, plain, soft, shortAddress, submission, describe, type project } from '../lib/stream'
 import { AgentPanes } from './agent-page'
@@ -29,6 +28,7 @@ export default function Stream() {
   const connection = useRef<Connection | null>(null)
   const [settings, setSettings] = useState<Settings>()
   const [inboxCount, setInboxCount] = useState(0)
+  const [activity, setActivity] = useState<Activity>({ state: 'offline' })
   const [online, setOnline] = useState(true)
   const [collecting, setCollecting] = useState(false)
   const [uploads, setUploads] = useState(0)
@@ -60,7 +60,7 @@ export default function Stream() {
     let drafts: ReturnType<typeof draftStore> | undefined
     let current: ReturnType<typeof project> = { lines: [], count: 0 }
     const submitted = new Set<number>()
-    const api = new Connection(update)
+    const api = new Connection(update, setActivity)
     const report = (cause: unknown) => { if (alive) error(cause) }
     history.scrollRestoration = 'manual'
 
@@ -231,14 +231,24 @@ export default function Stream() {
       {preview?.rows.map(row => <p key={row.index}><small>{row.index}</small> {row.metadata.redacted ? '[redacted]' : describe(row.content)}</p>)}
     </dialog>
 
-  const tree = <Tree address={address} settings={settings} online={online} inboxCount={inboxCount} collecting={collecting}
-    collect={() => {
-      if (!settings?.inbox || collecting) return
-      setCollecting(true)
-      void connection.current!.action('call', { tool: settings.inbox.tool, input: {} }).catch(error).finally(() => setCollecting(false))
-    }}/>
+  const parts = address.split('/')
+  const label = (settings?.viewer ?? '') + '/@π ' + activity.state + (activity.error ? ' — ' + activity.error : '')
+  const navigation = <>
+    <nav className="address" aria-label="current address">{parts.map((name, i) =>
+      <Fragment key={i}>/<a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a></Fragment>
+    )}</nav>
+    <div className="pi-feed">
+      {settings?.inbox && inboxCount > 0 && <button className="inbox" disabled={!online || collecting} aria-keyshortcuts="Meta+Shift+P"
+        aria-label={'inbox · ' + inboxCount + ' pending'} title="collect inbox · ⌘⇧P"
+        onMouseDown={e => e.preventDefault()} onClick={() => {
+          setCollecting(true)
+          void connection.current!.action('call', { tool: settings.inbox!.tool, input: {} }).catch(error).finally(() => setCollecting(false))
+        }}>{inboxCount}</button>}
+      <span className="activity" data-state={activity.state} role="img" aria-label={label} title={label}/>
+    </div>
+  </>
   if (visiting) return <main>
-    {tree}
+    {navigation}
     {referenceDialog}
     {page && settings ? <AgentPanes page={page} settings={settings} address={address} link={link}
       older={() => connection.current!.older(address).catch(error)} /> :
@@ -247,7 +257,7 @@ export default function Stream() {
   </main>
 
   return <main>
-    {tree}
+    {navigation}
     <section className="canvas" ref={surface}>
       <History host={host} rows={lines} actions={actions} />
       <div className="writing">

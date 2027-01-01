@@ -1,4 +1,4 @@
-import type { AgentPage, ClientConfig, Experience } from './types'
+import type { AgentPage, ClientConfig, Experience, Line } from './types'
 import { draftRanges, expandRanges, lineAddress, project } from './stream'
 
 const headers = { 'x-rootnet-client': '1' }
@@ -10,8 +10,13 @@ class Refused extends Error {}
 
 type ThoughtDelta = { index: number; timestamp: string; delta: string }
 
+type Snapshot = { activity: 'active' | 'idle' | 'offline' }
+export type Activity = { state: Snapshot['activity'] | 'failed'; error?: string }
+
 export class Connection {
   private entries = new Map<number, Experience>()
+  private lines: Line[] = []
+  private preview = ''
   private cursor = -1
   private first = 0
   private completed = -1
@@ -21,7 +26,10 @@ export class Connection {
   private change: (data: ReturnType<typeof project>, prepend: boolean) => void
   config!: ClientConfig
 
-  constructor(change: Connection['change']) {
+  private activity: (value: Activity) => void
+
+  constructor(change: Connection['change'], activity: Connection['activity']) {
+    this.activity = activity
     this.change = change
   }
 
@@ -61,6 +69,7 @@ export class Connection {
     const data = project(rows, address, settings, this.completed)
     // A restored inbox event may predate the contiguous history window.
     data.lines = data.lines.filter(line => line.id >= this.first)
+    this.lines = data.lines
     this.change(data, prepend)
   }
 
@@ -119,19 +128,37 @@ export class Connection {
   }
 
   previous() {
-    return this.run(async () => {
-      if (!this.first) return
-      const { settings, address } = this.config
-      const start = Math.max(0, this.first - settings.pageSize)
-      const rows = await this.read(lineAddress(address, start, this.first - 1))
-      for (const entry of rows) this.entries.set(entry.index, entry)
-      this.first = start
-      this.render(true)
-    })
+    return this.run(() => this.loadPrevious())
+  }
+
+  private async loadPrevious() {
+    if (!this.first) return
+    const { settings, address } = this.config
+    const start = Math.max(0, this.first - settings.pageSize)
+    const rows = await this.read(lineAddress(address, start, this.first - 1))
+    for (const entry of rows) this.entries.set(entry.index, entry)
+    this.first = start
+    this.render(true)
   }
 
   ranges(text: string) {
-    return draftRanges(text, this.config.address, this.cursor + 1)
+    return draftRanges(text, this.config.address, this.lines, this.cursor + 1, this.hasPrevious)
+  }
+
+  async previewDraft(text: string) {
+    this.preview = text
+    if (this.ranges(text).some(range => !range.target)) {
+      await this.run(() => this.loadRanges(text, true))
+    }
+  }
+
+  private async loadRanges(text: string, preview = false) {
+    let ranges = this.ranges(text)
+    while ((!preview || this.preview === text) && ranges.some(range => !range.target)) {
+      await this.loadPrevious()
+      ranges = this.ranges(text)
+    }
+    return ranges
   }
 
   reference(target: string) {
@@ -173,7 +200,7 @@ export class Connection {
           let expected: number | undefined
           if (guarded && i === 0) {
             await this.catchUp()
-            body = expandRanges(text, this.ranges(text))
+            body = expandRanges(text, await this.loadRanges(text))
             expected = this.cursor + 1
           }
           const query = expected === undefined ? '' : '?expectedIndex=' + expected
@@ -287,7 +314,11 @@ export class Connection {
         stream = stream.concat(rows)
       } else return
 
-      this.visitPage = { stream, attention: await this.read(address + '/attention') }
+      // The tail may not include the creation observation. Keep the type
+      // separate so row zero doesn't become a false pagination boundary.
+      const type = this.visitPage?.type ?? (stream[0].index === 0
+        ? stream[0] : (await this.read(lineAddress(address, 0)))[0]).content.type
+      this.visitPage = { type, stream, attention: await this.read(address + '/attention') }
       this.renderVisit()
     }
     return this.watch(status, {
@@ -301,9 +332,23 @@ export class Connection {
     refresh: (last: number | null) => Promise<void>
   }) {
     const signal = this.controller.signal
+    const pi = this.config.address + '/@π'
+    const query = new URLSearchParams({ activity: pi })
+    if (visit) query.set('thoughts', '1')
+    const reaction = (entry: Experience) => {
+      const { metadata, content } = entry
+      if (entry.type !== 'observation' || metadata.function !== 'emit' || metadata.redacted) return
+      if (metadata.source === pi + '/events/react/start') this.activity({ state: 'active' })
+      if (metadata.source === pi + '/events/react/end') {
+        // react/end carries the runtime's sanitized public error summary.
+        const error = typeof content?.error === 'string' ? content.error.trim() : ''
+        this.activity(content?.failed === true && !content.interrupted
+          ? { state: 'failed', error: error || 'reaction failed' } : { state: 'idle' })
+      }
+    }
     while (!signal.aborted) {
       try {
-        const response = await fetch(visit ? '/api/events?thoughts=1' : '/api/events', {
+        const response = await fetch('/api/events?' + query, {
           headers, signal,
           ...(visit && { method: 'POST', body: JSON.stringify({ function: 'listen', args: { event: visit.event } }) })
         })
@@ -316,7 +361,7 @@ export class Connection {
         }
         if (!response.ok || !response.body) throw Error('offline')
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-        let pending = '', initial = true
+        let pending = '', activityCursor = -1, initialized = false
         try {
           while (!signal.aborted) {
             const { value, done } = await reader.read()
@@ -325,17 +370,24 @@ export class Connection {
             const frames = pending.split('\n\n')
             pending = frames.pop()!
             if (!frames.length) continue
-            if (visit && initial) {
-              this.cursor = Number(frames.shift()!.slice(6))
-              this.live = undefined
-              await visit.refresh(null)
-              initial = false
+            // The snapshot describes the first numeric cursor, not the last
+            // local read. A concurrent save may already have read past it.
+            if (activityCursor < 0) {
+              activityCursor = Number(frames.shift()!.slice(6))
+              if (visit) {
+                this.cursor = activityCursor
+                this.live = undefined
+                await visit.refresh(null)
+              }
             }
-            let end = this.cursor
+            let end = Math.max(this.cursor, activityCursor)
             for (const frame of frames) {
-              const event: number | ThoughtDelta = JSON.parse(frame.slice(6))
+              const event: number | ThoughtDelta | Snapshot = JSON.parse(frame.slice(6))
               if (typeof event === 'number') end = Math.max(end, event)
-              else if (visit) this.extendThought(event)
+              else if ('activity' in event) {
+                initialized = true
+                this.activity({ state: event.activity })
+              } else if (visit) this.extendThought(event)
             }
             if (visit) {
               let latest = -1
@@ -343,6 +395,7 @@ export class Connection {
                 const page = await this.request('stream?after=' + this.cursor)
                 if (page.address !== this.config.address) throw Error('agent identity changed')
                 for (const entry of page.entries as Experience[]) {
+                  reaction(entry)
                   if (entry.metadata.function === 'emit' && entry.metadata.source === visit.event &&
                       Number.isSafeInteger(entry.content?.index)) latest = Math.max(latest, entry.content.index)
                   if (entry.metadata.function === 'revoke' && entry.content?.event === visit.event) {
@@ -352,14 +405,17 @@ export class Connection {
                 this.cursor = page.last
               }
               if (latest >= 0) await visit.refresh(latest)
-            } else if (end > this.cursor) {
-              await this.run(() => this.catchUp())
+            } else {
+              if (end > this.cursor) await this.run(() => this.catchUp())
+              if (initialized) {
+                while (activityCursor < this.cursor) reaction(this.entries.get(++activityCursor)!)
+              }
             }
             status(true)
           }
         } finally { await reader.cancel() }
       } catch (error) {
-        if (error instanceof AccessError) throw error
+        if (error instanceof AccessError) { this.activity({ state: 'offline' }); throw error }
         // Reopen from the same cursor after a runtime restart.
       }
       if (signal.aborted) return
@@ -367,6 +423,7 @@ export class Connection {
         this.live = undefined
         this.renderVisit()
       }
+      this.activity({ state: 'offline' })
       status(false)
       await new Promise(resolve => setTimeout(resolve, 1200))
     }

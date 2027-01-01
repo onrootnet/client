@@ -109,7 +109,7 @@ test('tool deliveries identify the sender and inbox event independently of the i
 })
 
 test('pending inbox deliveries survive reordered results', () => {
-  const settings = { ...defaults(owner), inbox: {event:owner+'/@inbox/events/ready',tool:owner+'/@inbox/tools/deliver'} }
+  const settings = { ...defaults(owner), viewer:owner, inbox: {event:owner+'/@inbox/events/ready',tool:owner+'/@inbox/tools/deliver'} }
   const render = entries => project(entries, owner, settings)
   const ready = index => observation(index,'emit',settings.inbox.event,{count:2})
   const call = action(7,'call',{tool:settings.inbox.tool})
@@ -119,21 +119,22 @@ test('pending inbox deliveries survive reordered results', () => {
   assert.equal(render([start,ready(2),call]).count,2)
   assert.equal(render([start,ready(2),call,done]).count,0)
   const state = render([start,ready(2),call,ready(8),done,end])
-  assert.deepEqual(state.lines.map(line=>line.id), [1,2,7,8,9,10])
+  assert.deepEqual(state.lines.map(line=>line.id), [7])
   assert.deepEqual({...state,lines:[]},{lines:[],count:2})
   assert.equal(project([ready(2)],owner,settings,7).count,0)
 })
 
-test('historical reaction events remain ordinary stream rows, not activity state', () => {
+test('reaction events and subscription actions are hidden only in the natural history', () => {
   const event = settings.messaging.default + '/events/react/'
-  const start = observation(1,'emit',event+'start',null)
-  const failure = observation(2,'emit',event+'end',{failed:true,error:'model offline'})
-  const state = project([start,failure],owner,{...settings,viewer:owner})
-  assert.deepEqual(state.lines.map(line=>[line.kind,line.text]),[
-    ['detail',event+'start · null'],
-    ['detail',event+'end · failed true · error model offline']
-  ])
-  assert.deepEqual({...state,lines:[]},{lines:[],count:0})
+  const rows = [action(1,'listen',{event:event+'start'}),
+    observation(2,'emit',event+'start',null),
+    observation(3,'emit',event+'end',{failed:true,error:'model offline'}),
+    action(4,'unlisten',{index:1})]
+  const local = {...settings,viewer:owner}
+  assert.deepEqual(project(rows,owner,local),{lines:[],count:0})
+  assert.deepEqual(project(rows,'@other',local,-1,'natural').lines,[])
+  assert.deepEqual(project(rows,owner,local,-1,'attention').lines.map(l=>l.id),[1,2,3,4])
+  assert.deepEqual(project(rows,owner+'/@π',local).lines.map(l=>l.id),[1,2,3,4])
 })
 
 test('references preserve gaps, creation and unicode addresses', () => {
@@ -143,18 +144,27 @@ test('references preserve gaps, creation and unicode addresses', () => {
   assert.equal(parseReference('https://example.com'),undefined)
 })
 
-test('relative references subtract from the current index and stop at creation', () => {
-  const expand = text => expandRanges(text, draftRanges(text,owner,13))
+test('relative references count visible lines and end at the current raw index', () => {
+  const message = 'ask @π'
+  const { lines } = project([
+    { index: 8, type: 'thought', content: message, metadata: {} },
+    action(9,'message',{to:settings.messaging.default,message}),
+    observation(10,'message',lineAddress(owner,9),'delivered'),
+    observation(11,'message','@π/stream[3]','one\ntwo'),
+    observation(12,'emit',settings.messaging.default + '/events/react/end',null)
+  ], owner, {...settings, viewer: owner})
+  const expand = text => expandRanges(text, draftRanges(text,owner,lines,13,false))
   const text = expand('@π ^2, ^1 and ^0')
-  assert.equal(text,'@π ^2 (@koopuluri/stream[11-13]), ^1 (@koopuluri/stream[12-13]) and ^0 (@koopuluri/stream[13])')
+  assert.equal(text,'@π ^2 (@koopuluri/stream[9-13]), ^1 (@koopuluri/stream[11-13]) and ^0 (@koopuluri/stream[13])')
   assert.equal(expand(text),text)
-  assert.equal(expand('^'),'^ (@koopuluri/stream[12-13])')
+  assert.equal(expand('^'),'^ (@koopuluri/stream[11-13])')
   assert.equal(expand(expand('^ and ^2')),expand('^ and ^2'))
-  assert.equal(expand('see ^?'),'see ^ (@koopuluri/stream[12-13])?')
+  assert.equal(expand('see ^?'),'see ^ (@koopuluri/stream[11-13])?')
   assert.deepEqual(submission(text,settings).recipients,[settings.messaging.default])
-  assert.equal(expand('^20'),'^20 (@koopuluri/stream[0-13])')
-  assert.equal(draftRanges('^',owner,0)[0].target,'@koopuluri/stream[0]')
-  assert.equal(draftRanges('^20',owner,1000)[0].target,'@koopuluri/stream[980-1000]')
+  assert.equal(expand('^20'),'^20 (@koopuluri/stream[8-13])')
+  assert.equal(draftRanges('^',owner,[],13,false)[0].target,lineAddress(owner,13))
+  assert.equal(draftRanges('^0',owner,[],13,true)[0].target,lineAddress(owner,13))
+  assert.equal(draftRanges('^20',owner,lines,13,true)[0].target,null)
   for (const literal of ['2^3', 'x^20', '\\^20', '\\^', '^^', '^abc', '^2abc', 'https://site.org/^3']) {
     assert.equal(expand(literal),literal)
   }
@@ -180,7 +190,7 @@ test('context uses stream lines and keeps receipts and references', async () => 
       resolved:[observation(1,'message','@other/stream[2]','hello')]}
   ]
   assert.deepEqual(agentLines(rows,owner,settings).map(l=>l.kind),['thought','action','detail','action','detail'])
-  const context = agentLines(rows,owner,settings,true)
+  const context = agentLines(rows,owner,settings,'attention')
   assert.deepEqual(context.map(l=>l.kind),['thought','action','detail','action','detail','received'])
   assert.deepEqual(context.slice(0,5).map(l=>l.id),rows.map(row=>row.index))
   assert.equal(context.at(-1).resolved,true)
@@ -225,24 +235,23 @@ test('the writer shows sent messages as distinct rows with delivery status and e
     action(7,'look',{target:'@other/stream[1]'})
   ]
   const { lines } = project(rows,viewer,local)
-  assert.deepEqual(lines.map(line=>line.kind),['thought','sent','detail','action','sent','error','action'])
+  assert.deepEqual(lines.map(line=>line.kind),['thought','sent','action','sent','error','action'])
   assert.equal(lines[0].deliveries[local.messaging.default],'delivered')
   assert.equal(lines[1].recipient,local.messaging.default)
   assert.equal(lines[1].text,message)
   assert.equal(lines[1].deliveries[local.messaging.default],'delivered')
-  assert.equal(lines[2].text,'delivered')
-  assert.equal(lines[4].recipient,'@other')
-  assert.equal(lines[4].text,'hello')
-  assert.equal(lines[4].deliveries['@other'],'failed')
-  assert.equal(lines[5].text,'@other — permission denied')
-  assert.equal(agentLines(rows,viewer,local,true).filter(line=>line.kind==='action').length,4)
+  assert.equal(lines[3].recipient,'@other')
+  assert.equal(lines[3].text,'hello')
+  assert.equal(lines[3].deliveries['@other'],'failed')
+  assert.equal(lines[4].text,'@other — permission denied')
+  assert.equal(agentLines(rows,viewer,local,'attention').filter(line=>line.kind==='action').length,4)
   assert.equal(agentLines(rows,viewer+'/@π',local).filter(line=>line.kind==='action').length,4)
 })
 
 test('look references are visible on agent pages regardless of ancestry', async () => {
   const { agentLines } = await import('../lib/stream.ts')
   const viewer = '@someone', local = { ...defaults(viewer), viewer }
-  for (const address of [viewer, viewer + '/@π', '@other', '@other/@agent']) {
+  for (const address of [viewer + '/@π', '@other', '@other/@agent']) {
     const reference = lineAddress(address,314,325)
     const rows = [
       action(334,'look',{target:reference}),
@@ -254,7 +263,7 @@ test('look references are visible on agent pages regardless of ancestry', async 
   }
 })
 
-test('index-only notifications stay visible alongside messages and errors', async () => {
+test('only incoming messages and errors remain visible among natural observations', async () => {
   const { agentLines } = await import('../lib/stream.ts')
   const viewer = '@someone', other = viewer + '/@agent'
   const local = { ...defaults(viewer), viewer }
@@ -269,9 +278,11 @@ test('index-only notifications stay visible alongside messages and errors', asyn
     error,
     observation(6,'emit',event,{index:84,description:'something changed'})]
   const { lines } = project(rows,viewer,local)
-  assert.deepEqual(lines.map(l=>[l.id,l.kind]),[[1,'detail'],[2,'received'],[3,'detail'],[4,'detail'],[5,'error'],[6,'detail']])
+  assert.deepEqual(lines.map(l=>[l.id,l.kind]),[[2,'received'],[5,'error']])
+  assert.deepEqual(agentLines(rows,'@reader',local,'natural').map(l=>[l.id,l.kind]),[[2,'received'],[5,'error']])
+  assert.equal(agentLines(rows,'@reader',local,'attention').length,rows.length)
   assert.equal(agentLines([ping],other,local)[0].text,'index 82')
-  assert.equal(agentLines([ping],viewer,local,true)[0].text,'index 82')
+  assert.equal(agentLines([ping],viewer,local,'attention')[0].text,'index 82')
 })
 
 test('every action preserves its JSON, flags, escapes and nested arguments on a single logical line', () => {
@@ -288,12 +299,12 @@ test('every action preserves its JSON, flags, escapes and nested arguments on a 
   }
 })
 
-test('creation, redactions and completed inbox events each occupy one line', () => {
+test('natural history hides creation and completed inbox events but keeps redacted actions', () => {
   const inbox = {event:'@inbox/events/ready',tool:'@inbox/tools/get'}
   const rows = [observation(0,'create',undefined,{type:'natural'}),
     {...action(1,'message',{to:'@secret',message:'private'}),metadata:{redacted:true}},
     observation(2,'emit',inbox.event,{count:4})]
   const {lines,count} = project(rows,owner,{...settings,viewer:owner,inbox},3)
-  assert.deepEqual(lines.map(l=>[l.id,l.text]),[[0,'type natural'],[1,'[redacted]'],[2,inbox.event+' · count 4']])
+  assert.deepEqual(lines.map(l=>[l.id,l.text]),[[1,'[redacted]']])
   assert.equal(count,0)
 })

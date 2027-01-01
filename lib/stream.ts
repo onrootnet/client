@@ -22,12 +22,14 @@ const shortcutStart = String.raw`(?<![^\s([{\x22'])`
 const shortcut = new RegExp(shortcutStart + String.raw`\^(\d*)(?![\p{L}\p{N}_^]|\s+\(` + streamPattern + '\\))', 'gu')
 export const expandedPattern = shortcutStart + String.raw`(\^\d*) \((` + streamPattern + ')\\)'
 
-export function draftRanges(text: string, owner: string, current: number) {
+export function draftRanges(text: string, owner: string, lines: Line[], current: number, hasPrevious: boolean) {
   const ranges = []
   for (const match of text.matchAll(shortcut)) {
     const count = match[1] === '' ? 1 : Number(match[1])
     if (!Number.isSafeInteger(count)) continue
-    const target = lineAddress(owner, Math.max(0, current - count), current)
+    const start = lines.length - count
+    const first = lines[Math.max(0, start)]?.id ?? current
+    const target = start < 0 && hasPrevious ? null : lineAddress(owner, first, current)
     ranges.push({ start: match.index, end: match.index + match[0].length, target })
   }
   return ranges
@@ -36,6 +38,7 @@ export function draftRanges(text: string, owner: string, current: number) {
 export function expandRanges(text: string, ranges: ReturnType<typeof draftRanges>) {
   let result = '', from = 0
   for (const { end, target } of ranges) {
+    if (!target) throw Error('stream history unavailable')
     result += text.slice(from, end) + ' (' + target + ')'
     from = end
   }
@@ -106,9 +109,13 @@ function detail(value: unknown): string {
   return Object.entries(value).map(([key, item]) => key + ' ' + detail(item)).join(' · ') || '{}'
 }
 
-// One line per experience. Model inputs retain the full action JSON.
-export function project(entries: Experience[], owner: string, settings: Settings, completed = -1, context = false) {
-  const ownStream = !context && owner === settings.viewer
+type Projection = 'natural' | 'artificial' | 'attention'
+
+// Natural streams hide bookkeeping. Attention always keeps every entry.
+export function project(entries: Experience[], owner: string, settings: Settings, completed = -1,
+  mode: Projection = owner === settings.viewer ? 'natural' : 'artificial') {
+  const natural = mode === 'natural'
+  const ownStream = natural && owner === settings.viewer
   const lines: Line[] = []
   const sent = new Map<number, { action: Line; thought?: Line; to: string }>()
   // Historical edits changed the saved text but not the original delivery actions.
@@ -121,7 +128,9 @@ export function project(entries: Experience[], owner: string, settings: Settings
     const row = (kind: Line['kind'], text: string, author?: string): Line => ({
       id, kind, text: soft(text), createdAt: m.timestamp, author
     })
+    if (natural && type === 'action' && (content?.function === 'listen' || content?.function === 'unlisten')) continue
     if (m.redacted) {
+      if (natural && type === 'observation' && !m.failed && m.function !== 'message') continue
       if (type === 'thought') thought = undefined
       lines.push(row('detail', '[redacted]'))
       continue
@@ -185,10 +194,10 @@ export function project(entries: Experience[], owner: string, settings: Settings
     } else if (m.function === 'call' && source !== undefined && calls.has(source)) {
       if (calls.get(source) === ready) count = 0
     }
-    const event = ownStream && m.function === 'emit' && (m.event ?? m.source)
+    if (natural) continue
     const text = m.function === 'look' && typeof content?.reference === 'string'
       ? content.reference : m.asset?.name ?? detail(content)
-    const result = row('detail', event ? event + ' · ' + text : text)
+    const result = row('detail', text)
     if (receipt && m.source === lineAddress(owner, source)) {
       result.receiptSource = source
       if (m.deliveredTo && m.via?.length) {
@@ -203,12 +212,12 @@ export function project(entries: Experience[], owner: string, settings: Settings
   return { lines, count }
 }
 
-export function agentLines(entries: Experience[], owner: string, settings: Settings, complete = false): Line[] {
-  if (!complete) return project(entries, owner, settings).lines
+export function agentLines(entries: Experience[], owner: string, settings: Settings, mode?: Projection): Line[] {
+  if (mode !== 'attention') return project(entries, owner, settings, -1, mode).lines
   const lines: Line[] = []
   for (const entry of entries) {
     const { index, content, metadata, resolved } = entry
-    const line = project([entry], owner, settings, -1, true).lines[0]
+    const line = project([entry], owner, settings, -1, 'attention').lines[0]
     const reference: string | undefined = typeof content?.reference === 'string' ? content.reference : undefined
     lines.push(line)
     if (resolved === undefined || metadata.redacted) continue
@@ -216,7 +225,7 @@ export function agentLines(entries: Experience[], owner: string, settings: Setti
     const values = Array.isArray(resolved) ? resolved : [resolved]
     let nested: Line[]
     if (values.length && values.every(item => item?.metadata && item?.type)) {
-      nested = agentLines(values, target, settings, true)
+      nested = agentLines(values, target, settings, 'attention')
     } else {
       nested = [{ id: index, createdAt: metadata.timestamp, kind: 'detail', text: soft(detail(resolved)) }]
     }

@@ -127,7 +127,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
       if (row?.receiptSource !== undefined) continue
       if (!row && handlers.ranges) {
         for (const { start, end, target } of handlers.ranges(line.text)) {
-          values.push(Decoration.mark({ class: 'range-preview', attributes: { title: target } })
+          values.push(Decoration.mark({ class: 'range-preview', attributes: { title: target ?? 'loading range…' } })
             .range(line.from + start, line.from + end))
         }
       }
@@ -241,6 +241,9 @@ export function makeReader(parent: HTMLElement, label: string, settings: Setting
   function apply(next: Line[], prepend: boolean) {
     const box = view.scrollDOM
     const follow = !rows.length || box.scrollHeight - box.scrollTop - box.clientHeight < 12
+    // A filtered tail can be empty until an older page arrives. There is
+    // no reading position to restore until the first visible row.
+    prepend = prepend && rows.length > 0
     const anchor = prepend ? readingPosition(view) : undefined
     const before = view.state.doc.toString()
     const after = next.map(row => row.text || '\u200b').join('\n')

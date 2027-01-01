@@ -8,7 +8,7 @@ button, input, textarea, select { font: inherit; letter-spacing: inherit; color:
 button { border: 0; background: none; cursor: pointer; padding: 4px 8px; border-radius: 5px; }
 :where([data-pointer]) button:hover { color: #111; background: #eeeee8; }
 button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 1px solid #9ea993; outline-offset: 3px; }
-main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .editor-host, .editor-host > .cm-editor { height: 100%; }
 .cm-editor { outline: none !important; }
 .cm-editor .cm-scroller { font: inherit; letter-spacing: inherit; }
@@ -113,7 +113,6 @@ main { --gutter: 18px; }
 .editor-host .error { color: #ae4032; }
 .editor-host .receipt { color: var(--metadata-color); font: 400 13px/21px var(--stream-mono); letter-spacing: 0; }
 .line-block:has(+ .receipt.adjacent) { padding-bottom: 3px; }
-.sent + .receipt.adjacent { padding-left: 16px; }
 .reference { background: var(--paper); color: var(--ink); border-radius: 10px; border: 1px solid var(--line); box-shadow: 0 6px 30px #171d1514; }
 .reference small { font: 400 13px/1.5 var(--stream-mono); color: #797a73; overflow-wrap: anywhere; }
 .reference { width: min(600px, 95vw); max-height: 80vh; padding: 24px; overflow-wrap: anywhere; }
@@ -137,7 +136,6 @@ main { --gutter: 18px; }
   .editor-host :is(a.recipient-tag, .message-author) { transition: none; }
 }
 .agent-panes {
-  margin-inline: var(--tree-room);
   --divider: .5px solid rgb(0 0 0 / 5%);
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr);
 }
@@ -157,7 +155,7 @@ main { --gutter: 18px; }
 /* History and draft share one scroll surface. */
 .canvas {
   min-height: 0; overflow: auto; overscroll-behavior: contain;
-  padding-inline: var(--tree-room); scrollbar-gutter: stable both-edges;
+  scrollbar-gutter: stable both-edges;
   mask-image: linear-gradient(transparent, black 48px);
 }
 .history { height: auto; color: #30312e; font-weight: 440; outline: none; }
@@ -166,7 +164,7 @@ main { --gutter: 18px; }
   padding-top: 80px;
 }
 /* Anchor late media loads to history, never to the focused draft. */
-.writing { overflow-anchor: none; display: flow-root; min-height: calc(100% - 48px); }
+.writing { overflow-anchor: none; display: flow-root; min-height: calc(100% - 48px); padding-bottom: 17px; }
 .history .text-line { white-space: break-spaces; tab-size: 4; overflow-wrap: anywhere; min-height: calc(1lh + var(--space-related)); }
 @media (max-width: 768px) { .history-lines { padding-top: 48px; } }
 /* The bubble, not its text, shares the history column. */
@@ -207,35 +205,21 @@ main { --gutter: 18px; }
   }
 }
 
-.activity { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #c0c1bc; }
+.address { padding: 12px 18px; white-space: nowrap; overflow: auto; font-weight: 400; }
+.address a[href] { color: inherit; }
+.address a[href]:is(:hover, :focus-visible) { text-decoration-color: rgb(17 17 17 / 35%); }
+.pi-feed {
+  position: fixed; z-index: 5; display: flex; align-items: center; gap: 8px;
+  right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom));
+}
+.activity { width: 10px; height: 10px; border-radius: 50%; background: #b6b8b3; }
 .activity[data-state=active] { background: #37aa68; animation: breathe 1.8s ease-in-out infinite; }
-.activity[data-state=failed] { background: #d43c32; }
+.activity[data-state=failed] { background: #d43c32; cursor: help; }
 .activity[data-state=offline] { background: transparent; border: 1px solid #a2a39d; }
 @keyframes breathe { 0%,100% { opacity: .6; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.12); } }
 .inbox { padding: 1px 7px; border-radius: 12px; background: #e7eee5; color: #436347; font-variant-numeric: tabular-nums; }
 .inbox:disabled { opacity: .5; cursor: wait; }
-/* Reserve equal space on both sides, independent of the visible branches. */
-main { --tree-room: clamp(176px, 50vw - 350px, 280px); }
-.tree {
-  position: fixed; z-index: 8; top: 0; left: 0; width: var(--tree-room); max-height: 100dvh;
-  overflow: auto; overscroll-behavior: contain; padding: 10px; font-weight: 400;
-}
-.tree ul { list-style: none; margin: 0; padding: 0; }
-.tree ul ul { padding-left: 16px; }
-.agent-row { display: flex; align-items: center; gap: 7px; min-height: 32px; padding-left: 22px; }
-.agent-row button { display: grid; place-items: center; width: 22px; height: 32px; padding: 0; margin-left: -22px; margin-right: -7px; flex: none; }
-.agent-row button[aria-expanded=true] svg { transform: rotate(90deg); }
-.agent-row :is(.address, a[href]) { color: inherit; white-space: nowrap; }
-.agent-row > :is(.address, a) { padding-block: 5px; }
-.tree .inbox { margin: 4px 0 0 22px; }
-/* On small screens the tree stays above the independent scroll surface. */
-@media (max-width: 799px) {
-  main { --tree-room: 0px; grid-template-rows: auto minmax(0, 1fr); }
-  .tree { position: static; width: max-content; max-width: 100%; max-height: 26dvh; }
-}
-/* Two hoverable panes need room for four margins beside the tree. */
-@media (max-width: 540px), (any-hover: hover) and (max-width: 640px),
-       (any-hover: hover) and (min-width: 800px) and (max-width: 992px) {
+@media (max-width: 540px), (any-hover: hover) and (max-width: 640px) {
   .agent-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
   .pane.attention { border-top: var(--divider); }
 }

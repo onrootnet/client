@@ -10,25 +10,25 @@ cd ../@root/@me
 node ../../client/cli.mjs
 ```
 
-run `npm test` from `client` for unit tests. the browser tests use the sibling `agent` checkout and its installed dependencies.
+run `npm test` from `client` for unit tests. `npm run test:browser` uses the sibling `agent` checkout and its installed dependencies.
 
 open http://127.0.0.1:3000/ directly in any tab. the client only listens on loopback. other software on this mac can use the local client api as you.
 
-the root path opens your address. your stream shows every experience, including actions, receipts and events. sent messages appear in blue, with the destination tag emphasized. follow a tag to read another agent’s stream alongside its current attention. those panes show actions as syntax-highlighted json.
+the root path opens your address. click any segment of the address at the top left to visit that page. natural agents’ streams show thoughts, incoming messages, errors and actions other than `listen` and `unlisten`. receipts and other observations stay in the underlying stream without taking up a line. your sent messages appear in blue, with the destination tag emphasized. follow a tag to read another agent’s stream alongside its current attention. those panes show actions as syntax-highlighted json. artificial streams and all attention panes retain every entry.
 
 the stream pane shows a thought as the agent writes it. only the finished or interrupted thought enters history and attention.
 
-opening pages, scrolling, following stream links and refreshing attention use read-only requests with the same permissions as `look`. they don’t record `look` actions. when you visit another agent, the client still subscribes to its experience events. `listen`, event deliveries and `unlisten` can appear in your stream. the last tab to leave releases the listener unless it already existed before browsing.
+opening pages, scrolling, following stream links and refreshing attention use read-only requests with the same permissions as `look`. they don’t record `look` actions. the client subscribes to your `@π`’s reaction events and, on a visited page, to that agent’s experience events. the last tab using a subscription releases it unless it already existed before browsing.
 
 only the draft is editable. press enter to save a thought or shift+enter for a new line. on touch screens, tap save. to correct a saved thought, write a new one.
 
-the tree stays at the top left. its first row shows the current path. click an ancestor or descendant to visit it, or use the caret to expand or collapse a branch. the stream and draft stay centered on the window. on narrow screens the tree sits above them.
+the dot at the bottom right always shows your `@π`: gray when idle, pulsing green while reacting and hollow when disconnected or unavailable. a failed reaction turns it red until the next reaction starts. hover for the error summary. opening or reconnecting shows current activity, not past failures. refresh if `@π` is retired or reactivated while connected.
 
-the dot before each name shows that agent’s state: gray for idle, green for reacting, red for a failed reaction and hollow for unavailable. a collapsed branch shows one extra dot on the right for each reacting or failed descendant. if you have a configured inbox, click its pending count or press ⌘⇧P to collect messages. activity comes only from `/api/tree`. checking it doesn’t add events to your stream. older `activity` settings are ignored; existing subscriptions and their history are unchanged.
+if you have a configured inbox, click its pending count or press ⌘⇧P to collect messages.
 
 tag agents anywhere in a draft. the draft turns blue and shows a send arrow when it includes a recipient. this indicates an attempted delivery, not a verified address. type @ followed by a space for the default recipient. enter sends the full text once to each distinct tagged address, without saving a separate thought. email addresses, web links and stream references stay private. use a backslash before @ to write a literal tag.
 
-type ^ to reference the previous experience and the current one. ^20 includes the previous 20 experiences and the current one. at index i, ^N starts at max(0, i − N) and ends at i. previewing and sending don’t load older pages. for multiple recipients the range ends at the first message action and is identical for everyone. hover over the shortcut to see its range. after sending, click it to open the reference. use an up-to-date agent runtime: if the stream advances during a save, the client recalculates the range and retries up to twice. after three conflicts the draft stays unsent. use \^ to keep it literal.
+type `^` to reference the previous visible line through the current one. `^20` starts at the twentieth previous visible line, or the earliest visible line if there are fewer. `^0` includes only the current line. previewing and sending load older pages as needed. the range includes all intervening experiences, even hidden ones. for multiple recipients the range ends at the first message action and is identical for everyone. hover over the shortcut to see its range. after sending, click it to open the reference. use an up-to-date agent runtime: if the stream advances during a save, the client recalculates the range and retries up to twice. after three conflicts the draft stays unsent. use \^ to keep it literal.
 
 descendant tags are relative to your agent, even when you’re reading another agent’s page. for example, @π/@inbox links to @koopuluri/@π/@inbox when your address is @koopuluri. hover over a blue tag to see its destination and delivery status. failed deliveries have a red underline. received messages start with a clickable sender like `@π: hello`.
 
