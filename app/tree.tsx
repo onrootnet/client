@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { Settings } from '../lib/types'
-import { Address } from './agent-page'
 
 type Agent = { address: string; active: boolean; reacting: boolean; failed: boolean }
 type Props = {
@@ -39,85 +38,57 @@ function useTree(root: string) {
   return { agents, available }
 }
 
-const preference = 'stream.tree'
+function Address({ address }: { address: string }) {
+  const parts = address.split('/')
+  return <span className="address">{parts.map((name, i) =>
+    <Fragment key={i}>/<a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a></Fragment>
+  )}</span>
+}
+
 export function Tree({ address, settings, online, inboxCount, collecting, collect }: Props) {
-  const [open, setOpen] = useState(() => { try { return localStorage.getItem(preference) === 'open' } catch { return false } })
   const [expanded, setExpanded] = useState(new Set([address]))
   const { agents, available } = useTree(address)
-  const inbox = settings?.inbox?.tool.split('/tools/')[0]
-  const pending = inbox && inboxCount > 0
-  useEffect(() => {
-    try { localStorage.setItem(preference, open ? 'open' : 'closed') } catch {}
-    function shortcut(e: KeyboardEvent) {
-      if (e.isComposing || e.altKey || e.ctrlKey || document.querySelector('dialog[open]')) return
-      if (e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
-        e.preventDefault()
-        if (!e.repeat) setOpen(value => !value)
-      } else if (e.key === 'Escape' && open && matchMedia('(max-width: 860px)').matches) setOpen(false)
-    }
-    window.addEventListener('keydown', shortcut, true)
-    return () => window.removeEventListener('keydown', shortcut, true)
-  }, [open])
-
   const children = new Map<string, string[]>()
   const nodes = new Map(agents.map(a => [a.address, a]))
-  const busy = new Set<string>(), failed = new Set<string>()
   for (const a of agents) {
     if (a.address === address) continue
-    let parent = a.address.slice(0, a.address.lastIndexOf('/'))
+    const parent = a.address.slice(0, a.address.lastIndexOf('/'))
     const group = children.get(parent) ?? []
     group.push(a.address)
     children.set(parent, group)
-    while (parent.length >= address.length) {
-      if (a.active && a.reacting) busy.add(parent)
-      else if (a.active && a.failed) failed.add(parent)
-      if (parent === address) break
-      parent = parent.slice(0, parent.lastIndexOf('/'))
-    }
   }
   function dot(id: string, summary = false) {
     const agent = nodes.get(id)
     const state = !available || !agent?.active ? 'offline'
-      : agent.reacting || (summary && busy.has(id)) ? 'active'
-      : agent.failed || (summary && failed.has(id)) ? 'failed' : 'idle'
+      : agent.reacting ? 'active' : agent.failed ? 'failed' : 'idle'
+    if (summary && (state === 'idle' || state === 'offline')) return null
     const label = id + ' ' + state
-    return <span className="activity" data-state={state} role="img" aria-label={label} title={label}/>
+    return <span key={id} className="activity" data-state={state} role="img" aria-label={label} title={label}/>
   }
-  const badge = pending && <button className="inbox" disabled={!online || collecting} aria-keyshortcuts="Meta+Shift+P"
-    aria-label={'inbox · ' + inboxCount + ' pending'} title="collect inbox · ⌘⇧P"
-    onMouseDown={e => e.preventDefault()} onClick={collect}>{inboxCount}</button>
+  function summary(id: string): React.ReactNode {
+    return <Fragment key={id}>{dot(id, true)}{children.get(id)?.map(summary)}</Fragment>
+  }
   function row(id: string): React.ReactNode {
     const group = children.get(id), show = expanded.has(id)
     const name = id.split('/').at(-1)
-    const hiddenActivity = !show && (busy.has(id) || failed.has(id)) && available
     return <li key={id}>
       <div className="agent-row" aria-current={id === address ? 'page' : undefined}>
-        {group ? <button aria-expanded={show} aria-label={'children of ' + name} onClick={() => {
+        {group && <button aria-expanded={show} aria-label={'children of ' + name} onMouseDown={e => e.preventDefault()} onClick={() => {
           const next = new Set(expanded)
           if (show) next.delete(id); else next.add(id)
           setExpanded(next)
-        }}><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 3.5 8.5 7 5 10.5"/></svg></button> : <span/>}
-        {dot(id)}<a title={id} href={'/' + id}>{name}</a>
-        {hiddenActivity && <span className="activity" data-state={busy.has(id) ? 'active' : 'failed'} title="descendant activity"/>}
-        {id === inbox && badge}
+        }}><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 3.5 8.5 7 5 10.5"/></svg></button>}
+        {dot(id)}
+        {id === address ? <Address address={address}/> : <a title={id} href={'/' + id}>{name}</a>}
+        {!show && group?.map(summary)}
       </div>
       {group && show && <ul>{group.map(row)}</ul>}
     </li>
   }
-  const visibleInbox = inbox && nodes.has(inbox) && ![...nodes.keys()].some(id => inbox.startsWith(id + '/') && !expanded.has(id))
-  return <>
-    <div className="corner">
-      <button className="tree-toggle" aria-label="agent tree" aria-expanded={open} aria-keyshortcuts="Meta+B" title="agent tree · ⌘B"
-        onMouseDown={e => e.preventDefault()} onClick={() => setOpen(!open)}>
-        <svg width="19" height="19" viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="1.4"><rect x="2" y="3" width="16" height="14" rx="3"/><path d="M7.5 3v14"/></svg>
-        {!open && dot(address, true)}
-      </button>
-      {(!open || !visibleInbox) && badge}
-      <Address address={address}/>
-    </div>
-    {open && <>
-      <div className="scrim" onClick={() => setOpen(false)}/>
-      <nav className="tree" aria-label="agents"><ul>{row(address)}</ul></nav>
-    </>}
-  </>
+  return <nav className="tree" aria-label="agents">
+    <ul>{row(address)}</ul>
+    {settings?.inbox && inboxCount > 0 && <button className="inbox" disabled={!online || collecting} aria-keyshortcuts="Meta+Shift+P"
+      aria-label={'inbox · ' + inboxCount + ' pending'} title="collect inbox · ⌘⇧P"
+      onMouseDown={e => e.preventDefault()} onClick={collect}>{inboxCount}</button>}
+  </nav>
 }

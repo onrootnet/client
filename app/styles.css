@@ -131,9 +131,6 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 .reference button { float: right; }
 .reference::backdrop { background: #2223; }
 
-.address { font-weight: 520; color: #585954; overflow: auto; white-space: nowrap; scrollbar-width: none; }
-.address a[href] { color: inherit; text-decoration: none; }
-.address a[href]:is(:hover, :focus-visible) { color: #484848; font-weight: 620; cursor: pointer; }
 /* Addresses stay recognizable inside both plain text and markdown. */
 .editor-host :is(a.recipient-tag, .message-author) {
   font-weight: 480; text-decoration: none;
@@ -150,10 +147,9 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   .editor-host :is(a.recipient-tag, .message-author) { transition: none; }
 }
 .agent-panes {
-  margin-top: 54px;
+  margin-inline: var(--tree-room);
   --divider: .5px solid rgb(0 0 0 / 5%);
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr);
-  border-top: var(--divider);
 }
 .pane {
   display: grid; grid-template-rows: auto minmax(0, 1fr);
@@ -171,6 +167,7 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 /* History and draft share one scroll surface. */
 .canvas {
   min-height: 0; container-type: inline-size; overflow: auto; overscroll-behavior: contain;
+  padding-inline: var(--tree-room); scrollbar-gutter: stable both-edges;
   mask-image: linear-gradient(transparent, black 48px);
   --gutter: clamp(18px, calc((100cqw - 640px) / 2), 82px);
 }
@@ -228,41 +225,31 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   }
 }
 
-.corner {
-  position: fixed; z-index: 10; top: 10px; left: 12px; display: flex; align-items: center; gap: 7px;
-  max-width: calc(100vw - 24px); background: var(--paper); border-radius: 8px;
-}
-.tree-toggle { position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: #74756f; }
 .activity { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #c0c1bc; }
-.tree-toggle .activity { position: absolute; right: 5px; bottom: 6px; box-shadow: 0 0 0 2px var(--paper); }
 .activity[data-state=active] { background: #37aa68; animation: breathe 1.8s ease-in-out infinite; }
 .activity[data-state=failed] { background: #d43c32; }
 .activity[data-state=offline] { background: transparent; border: 1px solid #a2a39d; }
 @keyframes breathe { 0%,100% { opacity: .6; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.12); } }
 .inbox { padding: 1px 7px; border-radius: 12px; background: #e7eee5; color: #436347; font-variant-numeric: tabular-nums; }
 .inbox:disabled { opacity: .5; cursor: wait; }
+/* Reserve equal space on both sides, independent of the visible branches. */
+main { --tree-room: clamp(176px, 50vw - 350px, 280px); }
 .tree {
-  grid-column: 1; grid-row: 1; overflow: auto; overscroll-behavior: contain; z-index: 8;
-  border-right: 1px solid var(--line); background: var(--paper); padding: 64px 10px 16px;
+  position: fixed; z-index: 8; top: 0; left: 0; width: var(--tree-room); max-height: 100dvh;
+  overflow: auto; overscroll-behavior: contain; padding: 10px; font-weight: 400;
 }
 .tree ul { list-style: none; margin: 0; padding: 0; }
-.tree ul ul { margin-left: 14px; padding-left: 4px; border-left: 1px solid var(--line); }
-.agent-row { display: flex; align-items: center; min-width: 145px; padding: 1px 8px 1px 0; border-radius: 8px; color: #62635d; }
-.agent-row:hover { background: #f7f7f4; }
-.agent-row[aria-current] { background: #f0f0ec; color: #232420; font-weight: 560; }
-.agent-row > :first-child { width: 28px; height: 32px; display: grid; place-items: center; padding: 0; flex: none; color: #95968f; }
+.tree ul ul { padding-left: 16px; }
+.agent-row { display: flex; align-items: center; gap: 7px; min-height: 32px; padding-left: 22px; }
+.agent-row button { display: grid; place-items: center; width: 22px; height: 32px; padding: 0; margin-left: -22px; margin-right: -7px; flex: none; }
 .agent-row button[aria-expanded=true] svg { transform: rotate(90deg); }
-.agent-row a[href] { flex: 1; padding: 7px 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; color: inherit; }
-.agent-row .activity + button { margin-left: 6px; }
-.scrim { display: none; }
-@media (min-width: 861px) {
-  main:has(.tree) { grid-template-columns: 240px minmax(0, 1fr); }
-  main:has(.tree) .corner { max-width: 216px; }
-}
-@media (max-width: 860px) {
-  .tree { position: fixed; inset: 0 auto 0 0; width: min(240px, 90vw); }
-  .scrim { display: block; position: fixed; inset: 0; z-index: 7; background: #2222; }
-  main:has(.tree) .corner { max-width: min(216px, 90vw - 24px); }
+.agent-row :is(.address, a[href]) { color: inherit; white-space: nowrap; }
+.agent-row > :is(.address, a) { padding-block: 5px; }
+.tree .inbox { margin: 4px 0 0 22px; }
+/* On small screens the tree stays above the independent scroll surface. */
+@media (max-width: 799px) {
+  main { --tree-room: 0px; grid-template-rows: auto minmax(0, 1fr); }
+  .tree { position: static; width: max-content; max-width: 100%; max-height: 26dvh; }
 }
 @media (max-width: 540px) {
   .agent-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }

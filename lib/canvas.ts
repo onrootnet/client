@@ -27,7 +27,8 @@ export function canvas(box: HTMLElement, history: HTMLElement, view: EditorView,
     followDrop() {
       opening = false
       const rect = view.dom.getBoundingClientRect()
-      dropping = rect.top < box.clientHeight && rect.bottom > 0
+      const viewport = box.getBoundingClientRect()
+      dropping = rect.top < viewport.bottom && rect.bottom > viewport.top
     },
     update(apply: () => void, prepend: boolean, submitted: boolean) {
       // Sample immediately before the commit, not when the request started.

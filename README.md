@@ -22,7 +22,9 @@ opening pages, scrolling, following stream links and refreshing attention use re
 
 only the draft is editable. press enter to save a thought or shift+enter for a new line. on touch screens, tap save. to correct a saved thought, write a new one.
 
-press ⌘B to toggle the agent tree. a green dot means an agent is reacting, red means its last reaction failed, and a hollow dot means the agent or tree is unavailable. click an agent’s name to visit it. if you have a configured inbox, click its pending count or press ⌘⇧P to collect messages. activity comes only from `/api/tree`. checking it doesn’t add events to your stream. older `activity` settings are ignored; existing subscriptions and their history are unchanged.
+the tree stays at the top left. its first row shows the current path. click an ancestor or descendant to visit it, or use the caret to expand or collapse a branch. the stream and draft stay centered on the window. on narrow screens the tree sits above them.
+
+the dot before each name shows that agent’s state: gray for idle, green for reacting, red for a failed reaction and hollow for unavailable. a collapsed branch shows one extra dot on the right for each reacting or failed descendant. if you have a configured inbox, click its pending count or press ⌘⇧P to collect messages. activity comes only from `/api/tree`. checking it doesn’t add events to your stream. older `activity` settings are ignored; existing subscriptions and their history are unchanged.
 
 tag agents anywhere in a draft. the draft turns blue and shows a send arrow when it includes a recipient. this indicates an attempted delivery, not a verified address. type @ followed by a space for the default recipient. enter sends the full text once to each distinct tagged address, without saving a separate thought. email addresses, web links and stream references stay private. use a backslash before @ to write a literal tag.
 

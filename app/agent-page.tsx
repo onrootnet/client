@@ -1,15 +1,7 @@
-import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { makeReader } from '../lib/editor'
 import { agentLines } from '../lib/stream'
 import type { AgentPage, Line, Settings } from '../lib/types'
-
-export function Address({ address }: { address: string }) {
-  const parts = address.split('/')
-  return <header className="address">{parts.map((name, i) =>
-    <Fragment key={i}>{i > 0 && '/'}{i === parts.length - 1 ? name :
-      <a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a>}</Fragment>
-  )}</header>
-}
 
 type Shared = {
   settings: Settings
