@@ -1,4 +1,5 @@
-import type { AgentPage, ClientConfig, Experience, Line } from './types'
+import { selected, type AgentPage, type Selection } from './browse'
+import type { ClientConfig, Experience, Line } from './types'
 import { draftRanges, expandRanges, lineAddress, project } from './stream'
 
 const headers = { 'x-rootnet-client': '1' }
@@ -42,12 +43,14 @@ export class Connection {
       headers, body, cache: 'no-store',
       ...(path === 'draft' ? { keepalive: typeof body === 'string' && new Blob([body]).size <= 65536 } : { signal: this.controller.signal })
     })
-    const result = await res.json()
-    if (res.status === 409 && result.error === 'stream advanced') throw new IndexConflict(result.error)
-    if (!res.ok && path.startsWith('read?') && res.status < 500) throw new AccessError(result.error)
-    if (!res.ok && res.status < 500) throw new Refused(result.error)
-    if (!res.ok) throw Error(result.error)
-    return result
+    if (res.ok) return res.json()
+    const reason = (await res.json().catch(() => null))?.error || `request failed (${res.status})`
+    if (res.status === 409 && path.includes('?expectedIndex=') && reason === 'stream advanced') {
+      throw new IndexConflict(reason)
+    }
+    if (res.status < 500 && path.startsWith('read?')) throw new AccessError(reason)
+    if (res.status < 500) throw new Refused(reason)
+    throw Error(reason)
   }
 
   saveDraft(draft: string) {
@@ -73,8 +76,29 @@ export class Connection {
     this.change(data, prepend)
   }
 
-  private read(target: string): Promise<Experience[]> {
-    return this.request('read?' + new URLSearchParams({ target }))
+  // The selection budget includes hidden snapshots. Split only budget
+  // failures; even one observation may exceed the limit with its envelope.
+  private async own(first: number, last: number, writing = false): Promise<Experience[]> {
+    const target = lineAddress(this.config.address, first, last)
+    let rows: Experience[]
+    try {
+      rows = await this.request('read?' + new URLSearchParams({ target }))
+    } catch (error) {
+      if (!(error instanceof AccessError) || error.message !== 'selection too large') throw error
+      if (first < last) {
+        const middle = Math.floor((first + last) / 2)
+        const left = await this.own(first, middle, writing)
+        return left.concat(await this.own(middle + 1, last, writing))
+      }
+      const page = await this.request('stream?after=' + (first - 1))
+      if (page.address !== this.config.address || page.entries[0]?.index !== first) throw error
+      rows = [page.entries[0]]
+    }
+    // Do not retain large hidden payloads in the writer's history cache.
+    if (writing) for (const row of rows) {
+      if (row.type === 'observation' && row.metadata.function === 'look' && !row.metadata.failed) row.content = null
+    }
+    return rows
   }
 
   private async session() {
@@ -92,7 +116,7 @@ export class Connection {
     const { end } = await this.session()
     if (viewing !== address) return this.config
     this.first = Math.max(0, end + 1 - settings.pageSize)
-    const rows = await this.read(lineAddress(address, this.first, end))
+    const rows = await this.own(this.first, end, true)
     for (const entry of rows) this.entries.set(entry.index, entry)
     await this.restoreInbox(rows)
     this.cursor = end
@@ -122,8 +146,7 @@ export class Connection {
       }
       const end = rows[0]?.index
       if (!end) return
-      const page = await this.request('stream?after=' + Math.max(-1, end - 101))
-      rows = page.entries.filter((row: Experience) => row.index < end)
+      rows = await this.own(Math.max(0, end - 100), end - 1, true)
     }
   }
 
@@ -133,9 +156,9 @@ export class Connection {
 
   private async loadPrevious() {
     if (!this.first) return
-    const { settings, address } = this.config
+    const { settings } = this.config
     const start = Math.max(0, this.first - settings.pageSize)
-    const rows = await this.read(lineAddress(address, start, this.first - 1))
+    const rows = await this.own(start, this.first - 1, true)
     for (const entry of rows) this.entries.set(entry.index, entry)
     this.first = start
     this.render(true)
@@ -161,29 +184,11 @@ export class Connection {
     return ranges
   }
 
-  reference(target: string) {
-    return this.run(() => this.read(target))
-  }
-
   private async catchUp() {
-    let end: number | undefined
-    let created = false
-    let last = this.cursor
-    for (;;) {
-      const page = await this.request('stream?after=' + last)
-      if (page.address !== this.config.address) throw Error('agent identity changed')
-      for (const entry of page.entries as Experience[]) {
-        this.entries.set(entry.index, entry)
-        if (entry.type !== 'action' || entry.metadata.rejected) continue
-        if (entry.content.function === 'createSubagent') created = true
-      }
-      // Stop at the first snapshot even on a continuously growing stream.
-      end ??= Number(page.end)
-      last = page.last
-      if (last >= end) break
-    }
-    if (created) await this.session()
-    this.cursor = last
+    const { end } = await this.session()
+    if (end <= this.cursor) return
+    for (const entry of await this.own(this.cursor + 1, end, true)) this.entries.set(entry.index, entry)
+    this.cursor = end
     this.render()
   }
 
@@ -263,23 +268,36 @@ export class Connection {
     }
   }
 
+  // Native look completes synchronously. Read its immutable observation, not
+  // the target again, and check the source even when other tabs are active.
+  private async look(target: string) {
+    const body = JSON.stringify({ function: 'look', args: { target }, reactToResult: false })
+    const { index } = await this.request('action', body)
+    const [result] = await this.own(index + 1, index + 1)
+    if (result?.type !== 'observation' || result.metadata.function !== 'look' ||
+        result.metadata.source !== lineAddress(this.config.address, index) || result.metadata.redacted) {
+      throw new AccessError('look result unavailable')
+    }
+    if (result.metadata.failed) throw new AccessError(result.content?.error || 'look failed')
+    if (result.content === null) throw new AccessError('unknown pointer')
+    return result.content
+  }
+
   private visitPage?: AgentPage
   private visitor?: (data: AgentPage) => void
+  private last = -1
   private live?: Experience
   private frame?: number
 
-  // Only committed rows participate in history, attention and the catch-up cursor.
   private renderVisit() {
     const page = this.visitPage
     if (!page || this.controller.signal.aborted) return
-    const last = page.stream.at(-1)!.index
-    if (this.live && this.live.index <= last) this.live = undefined
-    this.visitor?.(this.live?.index === last + 1
-      ? { ...page, live: this.live } : page)
+    if (this.live && this.live.index <= this.last) this.live = undefined
+    this.visitor?.(this.live?.index === this.last + 1 ? { ...page, live: this.live } : page)
   }
 
   private extendThought({ index, timestamp, delta }: ThoughtDelta) {
-    if (index <= (this.visitPage?.stream.at(-1)?.index ?? -1)) return
+    if (index <= this.last) return
     const prefix = this.live?.index === index ? this.live.content : ''
     this.live = { index, type: 'thought', content: prefix + delta, metadata: { timestamp } }
     if (this.frame === undefined) this.frame = requestAnimationFrame(() => {
@@ -288,53 +306,71 @@ export class Connection {
     })
   }
 
+  private range(address: string, first: number, end: number): Promise<Experience[]> {
+    const target = lineAddress(address, first, end)
+    return address === this.config.address ? this.own(first, end) : this.look(target)
+  }
+
   older(address: string) {
     return this.run(async () => {
       const page = this.visitPage
-      const first = page?.stream[0]?.index
-      if (!page || !first) return
-      const start = Math.max(0, first - this.config.settings.pageSize)
-      const rows = await this.read(lineAddress(address, start, first - 1))
-      this.visitPage = { ...page, stream: rows.concat(page.stream) }
+      if (!page?.first) return
+      const first = Math.max(0, page.first - this.config.settings.pageSize)
+      const earlier = await this.range(address, first, page.first - 1)
+      this.visitPage = { first, rows: [...earlier, ...page.rows] }
       this.renderVisit()
     })
   }
 
-  visit(address: string, change: (data: AgentPage) => void, status: (online: boolean) => void) {
+  async visit(address: string, resource: string, change: (data: AgentPage) => void, status: (online: boolean) => void) {
     this.visitor = change
-    const refresh = async (last: number | null) => {
-      let stream = this.visitPage?.stream ?? []
-      const next = (stream.at(-1)?.index ?? -1) + 1
-      if (last === null) {
-        // Subscribe before taking the snapshot so appends during opening are queued.
-        const size = Math.max(stream.length, this.config.settings.pageSize)
-        stream = await this.read(address + '/stream[-' + size + ':]')
-      } else if (last >= next) {
-        const rows = await this.read(lineAddress(address, next, last))
-        stream = stream.concat(rows)
-      } else return
+    const self = address === this.config.address
+    const full = resource === 'stream'
+    const read = (selector: string) => this.look(address + '/stream[' + selector + ']')
+    if (resource && !full) {
+      // A segment is one snapshot, including when the look itself appends
+      // to the stream being viewed. Only the activity dot stays subscribed.
+      const result = await this.look(address + '/' + resource)
+      const rows = resource.startsWith('pointers/') ? await selected(result, -1, read) : result
+      change({ rows })
+      return this.watch(status, {})
+    }
 
-      // The tail may not include the creation observation. Keep the type
-      // separate so row zero doesn't become a false pagination boundary.
-      const type = this.visitPage?.type ?? (stream[0].index === 0
-        ? stream[0] : (await this.read(lineAddress(address, 0)))[0]).content.type
-      this.visitPage = { type, stream, attention: await this.read(address + '/attention') }
+    const refresh = async (latest?: number) => {
+      // Bound the open tail before looking at attention. A concurrent
+      // updateAttention at or beyond that boundary will also arrive live.
+      const end = latest ?? (await this.look(address + '/stream')).length - 1
+      const page = this.visitPage
+      if (page && end <= this.last && (full || latest !== undefined)) return
+      if (full && !page) {
+        const first = Math.max(0, end + 1 - this.config.settings.pageSize)
+        this.visitPage = { first, rows: await this.range(address, first, end) }
+      } else {
+        const added = full || (page && latest !== undefined)
+          ? await this.range(address, this.last + 1, end) : []
+        if (!full && (latest === undefined || added.some(row => row.type === 'action' &&
+            !row.metadata.rejected && row.content?.function === 'updateAttention'))) {
+          const selection: Selection = await this.look(address + '/attention')
+          this.visitPage = { rows: await selected(selection, end, read) }
+        } else if (page) this.visitPage = { ...page, rows: page.rows.concat(added) }
+      }
+      this.last = end
       this.renderVisit()
     }
     return this.watch(status, {
-      event: address + '/events/experience/end',
-      refresh: last => this.run(() => refresh(last))
+      event: self ? undefined : address + '/events/experience/end',
+      refresh: latest => this.run(() => refresh(latest))
     })
   }
 
   async watch(status: (online: boolean) => void, visit?: {
-    event: string
-    refresh: (last: number | null) => Promise<void>
-  }) {
+    event?: string
+    refresh?: (latest?: number) => Promise<void>
+  }): Promise<void> {
     const signal = this.controller.signal
     const pi = this.config.address + '/@π'
     const query = new URLSearchParams({ activity: pi })
-    if (visit) query.set('thoughts', '1')
+    if (visit?.event) query.set('thoughts', '1')
     const reaction = (entry: Experience) => {
       const { metadata, content } = entry
       if (entry.type !== 'observation' || metadata.function !== 'emit' || metadata.redacted) return
@@ -350,13 +386,16 @@ export class Connection {
       try {
         const response = await fetch('/api/events?' + query, {
           headers, signal,
-          ...(visit && { method: 'POST', body: JSON.stringify({ function: 'listen', args: { event: visit.event } }) })
+          ...(visit?.event && { method: 'POST', body: JSON.stringify({ function: 'listen', args: { event: visit.event } }) })
         })
         if (response.status >= 400 && response.status < 500) {
-          const { error } = await response.json()
+          const error = (await response.json().catch(() => null))?.error
           // Look and listen are independent. A denied subscription may still
           // permit a single snapshot.
-          if (visit && response.status === 403) await visit.refresh(null)
+          if (visit?.event && response.status === 403) {
+            await visit.refresh?.()
+            return this.watch(status, {})
+          }
           throw new AccessError(error || 'unable to subscribe')
         }
         if (!response.ok || !response.body) throw Error('offline')
@@ -377,7 +416,7 @@ export class Connection {
               if (visit) {
                 this.cursor = activityCursor
                 this.live = undefined
-                await visit.refresh(null)
+                await visit.refresh?.(visit.event ? undefined : activityCursor)
               }
             }
             let end = Math.max(this.cursor, activityCursor)
@@ -391,20 +430,19 @@ export class Connection {
             }
             if (visit) {
               let latest = -1
-              while (this.cursor < end) {
-                const page = await this.request('stream?after=' + this.cursor)
-                if (page.address !== this.config.address) throw Error('agent identity changed')
-                for (const entry of page.entries as Experience[]) {
+              if (this.cursor < end) {
+                for (const entry of await this.own(this.cursor + 1, end, true)) {
                   reaction(entry)
+                  if (!visit.event) continue
                   if (entry.metadata.function === 'emit' && entry.metadata.source === visit.event &&
                       Number.isSafeInteger(entry.content?.index)) latest = Math.max(latest, entry.content.index)
                   if (entry.metadata.function === 'revoke' && entry.content?.event === visit.event) {
                     throw new AccessError('permission revoked')
                   }
                 }
-                this.cursor = page.last
+                this.cursor = end
               }
-              if (latest >= 0) await visit.refresh(latest)
+              if (!visit.event || latest >= 0) await visit.refresh?.(visit.event ? latest : end)
             } else {
               if (end > this.cursor) await this.run(() => this.catchUp())
               if (initialized) {
@@ -415,7 +453,7 @@ export class Connection {
           }
         } finally { await reader.cancel() }
       } catch (error) {
-        if (error instanceof AccessError) { this.activity({ state: 'offline' }); throw error }
+        if (error instanceof AccessError || error instanceof Refused) { this.activity({ state: 'offline' }); throw error }
         // Reopen from the same cursor after a runtime restart.
       }
       if (signal.aborted) return

@@ -1,6 +1,3 @@
-import { classHighlighter, highlightCode } from '@lezer/highlight'
-import { parser } from '@lezer/javascript'
-
 // Input comes from JSON.stringify. Tokenize the serialized text directly so
 // escape sequences, whitespace, key order and literal addresses stay intact.
 const token = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null/g
@@ -45,35 +42,4 @@ export function messageCodeBlock(text: string) {
     } catch { /* Incomplete JSON and other languages stay literal. */ }
   }
   return codeBlock(text, false)
-}
-
-// Keep the original action available for inspection and copying. Never run it.
-export function actionBlock(text: string) {
-  const raw = codeBlock(text, true)
-  if (!text.includes('"execute"')) return raw
-  let action
-  try { action = JSON.parse(text) } catch { return raw }
-  if (!['createTool', 'updateTool'].includes(action?.function)) return raw
-  const { id, execute } = action.args ?? {}
-  if (typeof id !== 'string' || typeof execute !== 'string') return raw
-  const view = document.createElement('div')
-  view.className = 'tool-definition'
-  const title = document.createElement('div')
-  title.textContent = action.function + ' · ' + id
-  const pre = codeBlock('', false)
-  const code = pre.firstElementChild!
-  if (execute.length > 65536) code.textContent = execute
-  else highlightCode(execute, parser.parse(execute), classHighlighter, (part, classes) => {
-    if (!classes) return code.append(part)
-    const span = document.createElement('span')
-    span.className = classes
-    span.textContent = part
-    code.append(span)
-  }, () => code.append('\n'))
-  const details = document.createElement('details')
-  const summary = document.createElement('summary')
-  summary.textContent = 'full action'
-  details.append(summary, raw)
-  view.append(title, pre, details)
-  return view
 }

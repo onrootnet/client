@@ -1,9 +1,10 @@
+import { segmentPattern } from './browse.ts'
 import type { Experience, Line, Settings } from './types'
-import { assetName, validName } from './assets.mjs'
+import { assetName } from './assets.mjs'
 
-const address = /@[\p{L}\p{N}_-]+(?:\/@[\p{L}\p{N}_-]+)*/u
+export const address = /@[\p{L}\p{N}_-]+(?:\/@[\p{L}\p{N}_-]+)*/u
 export const agentAddress = new RegExp('^' + address.source + '$', 'u')
-export const streamPattern = address.source + String.raw`/stream\[\d+(?:-\d+)?\]`
+export const streamPattern = address.source + '/' + segmentPattern
 const reference = new RegExp('^(' + address.source + ')' + String.raw`/stream\[(\d+)(?:-(\d+))?\]$`, 'u')
 
 export function parseReference(text: string) {
@@ -100,22 +101,8 @@ export const soft = (text: string) => text.replace(/\r\n?|\n|\u2029/g, '\u2028')
 export const plain = (text: string) => text.replaceAll('\u2028', '\n')
 export const describe = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value) ?? ''
 
-// Keep structured results readable on a stream line.
-function detail(value: unknown): string {
-  if (Array.isArray(value)) return value.map(v => Array.isArray(v) && v.length === 2 &&
-    Number.isInteger(v[0]) && (Number.isInteger(v[1]) || v[1] === null)
-    ? v[0] + '–' + (v[1] ?? '') : detail(v)).join(', ') || '[]'
-  if (!value || typeof value !== 'object') return describe(value)
-  return Object.entries(value).map(([key, item]) => key + ' ' + detail(item)).join(' · ') || '{}'
-}
-
-type Projection = 'natural' | 'artificial' | 'attention'
-
-// Natural streams hide bookkeeping. Attention always keeps every entry.
-export function project(entries: Experience[], owner: string, settings: Settings, completed = -1,
-  mode: Projection = owner === settings.viewer ? 'natural' : 'artificial') {
-  const natural = mode === 'natural'
-  const ownStream = natural && owner === settings.viewer
+// The writer hides bookkeeping; read-only pages use raw experiences instead.
+export function project(entries: Experience[], owner: string, settings: Settings, completed = -1) {
   const lines: Line[] = []
   const sent = new Map<number, { action: Line; thought?: Line; to: string }>()
   // Historical edits changed the saved text but not the original delivery actions.
@@ -128,9 +115,9 @@ export function project(entries: Experience[], owner: string, settings: Settings
     const row = (kind: Line['kind'], text: string, author?: string): Line => ({
       id, kind, text: soft(text), createdAt: m.timestamp, author
     })
-    if (natural && type === 'action' && (content?.function === 'listen' || content?.function === 'unlisten')) continue
+    if (type === 'action' && (content?.function === 'look' || content?.function === 'listen' || content?.function === 'unlisten')) continue
     if (m.redacted) {
-      if (natural && type === 'observation' && !m.failed && m.function !== 'message') continue
+      if (type === 'observation' && !m.failed && m.function !== 'message') continue
       if (type === 'thought') thought = undefined
       lines.push(row('detail', '[redacted]'))
       continue
@@ -144,7 +131,7 @@ export function project(entries: Experience[], owner: string, settings: Settings
     }
     if (type === 'action') {
       const { function: fn, args } = content
-      const action = ownStream && fn === 'message' ? row('sent', args.message) : row('action',
+      const action = fn === 'message' ? row('sent', args.message) : row('action',
         JSON.stringify(content, null, 2).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029'))
       lines.push(action)
       if (fn === 'message') {
@@ -152,7 +139,7 @@ export function project(entries: Experience[], owner: string, settings: Settings
         const matches = thought && !thought.asset && !thought.deliveries?.[to] &&
           (thought.text === soft(message) || edited.has(thought.id)) &&
           tags(message, settings).some(tag => tag.to === to)
-        if (action.kind === 'sent') action.recipient = to
+        action.recipient = to
         const status = m.rejected ? 'failed' : 'saved'
         action.deliveries = { [to]: status }
         if (matches && thought) {
@@ -194,42 +181,6 @@ export function project(entries: Experience[], owner: string, settings: Settings
     } else if (m.function === 'call' && source !== undefined && calls.has(source)) {
       if (calls.get(source) === ready) count = 0
     }
-    if (natural) continue
-    const text = m.function === 'look' && typeof content?.reference === 'string'
-      ? content.reference : m.asset?.name ?? detail(content)
-    const result = row('detail', text)
-    if (receipt && m.source === lineAddress(owner, source)) {
-      result.receiptSource = source
-      if (m.deliveredTo && m.via?.length) {
-        const label = (address: string) => shortAddress(address, settings.viewer)
-        result.text = 'delivered to ' + label(m.deliveredTo) + ' via ' + m.via.map(label).join(', ')
-      }
-    }
-    const file = m.asset?.path?.match(/^stream\/assets\/(.+)$/)?.[1]
-    if (file && validName(file)) result.asset = file
-    lines.push(result)
   }
   return { lines, count }
-}
-
-export function agentLines(entries: Experience[], owner: string, settings: Settings, mode?: Projection): Line[] {
-  if (mode !== 'attention') return project(entries, owner, settings, -1, mode).lines
-  const lines: Line[] = []
-  for (const entry of entries) {
-    const { index, content, metadata, resolved } = entry
-    const line = project([entry], owner, settings, -1, 'attention').lines[0]
-    const reference: string | undefined = typeof content?.reference === 'string' ? content.reference : undefined
-    lines.push(line)
-    if (resolved === undefined || metadata.redacted) continue
-    const target = reference?.split('/').filter(part => part.startsWith('@')).join('/') || owner
-    const values = Array.isArray(resolved) ? resolved : [resolved]
-    let nested: Line[]
-    if (values.length && values.every(item => item?.metadata && item?.type)) {
-      nested = agentLines(values, target, settings, 'attention')
-    } else {
-      nested = [{ id: index, createdAt: metadata.timestamp, kind: 'detail', text: soft(detail(resolved)) }]
-    }
-    for (const child of nested) lines.push({ ...child, resolved: true })
-  }
-  return lines
 }

@@ -25,7 +25,7 @@ test('only standalone local references become asset blocks', () => {
     assert.equal(assetName(text),undefined)
   }
   const owner = '@koopuluri'
-  const entry = {type:'observation', index:1, content:'old', metadata:{asset:{name:'old.png',path:'stream/assets/file.png'}}}
+  const entry = {type:'thought', index:1, content:assetThought('file.png'), metadata:{}}
   assert.equal(project([entry],owner,defaults(owner)).lines[0].asset,'file.png')
   entry.metadata.redacted = true
   assert.equal(project([entry],owner,defaults(owner)).lines[0].asset,undefined)

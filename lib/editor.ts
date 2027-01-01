@@ -3,12 +3,9 @@ import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { protectLines } from './line-rules'
 import { selectCurrentLine } from './line-selection'
-import { lineClock } from './line-clock'
-import { actionBlock } from './action-json'
-import { lineClass, linkSpans, receivedMessage, sameLine } from './chat-format'
+import { linkSpans } from './chat-format'
 import { defaultTag, plain, shortAddress, soft, tags, type draftRanges } from './stream'
-import { snapshotEdit } from './message-scroll'
-import type { Line, Settings } from './types'
+import type { Settings } from './types'
 
 const refresh = StateEffect.define<void>()
 const remote = [Transaction.userEvent.of('stream.remote'), Transaction.addToHistory.of(false)]
@@ -37,119 +34,28 @@ class RangeLink extends WidgetType {
   }
   ignoreEvent(event: Event) { return event.type !== 'click' }
 }
-class DayBreak extends WidgetType {
-  readonly day: string
-  constructor(day: string) { super(); this.day = day }
-  eq(other: DayBreak) { return other.day === this.day }
-  get estimatedHeight() { return 224 }
-  toDOM() { return el('div', 'stream-day', this.day) }
-}
-class ActionBlock extends WidgetType {
-  constructor(readonly row: Line) { super() }
-  eq(other: ActionBlock) { return sameLine(this.row, other.row) }
-  get estimatedHeight() { return 42 + this.row.text.split('\u2028').length * 20 }
-  toDOM() {
-    const block = el('section', 'line-block action-block')
-    if (this.row.resolved) block.classList.add('resolved')
-    block.dataset.line = String(this.row.id)
-    block.dataset.startTime = lineClock(this.row).time
-    block.append(actionBlock(plain(this.row.text)))
-    return block
-  }
-}
 
-class Bubble extends WidgetType {
-  constructor(readonly row: Line, readonly link: Handlers['link'], readonly settings: Settings) { super() }
-  eq(other: Bubble) { return sameLine(this.row, other.row) }
-  get estimatedHeight() {
-    const lines = this.row.text.split('\u2028').reduce((n, part) => n + Math.max(1, Math.ceil(part.length / 68)), 0)
-    return 32 + 17 + lines * 21 // bubble padding, standard row spacing, text
-  }
-  toDOM() {
-    const row = this.row
-    const outer = el('section', 'line-block bubble-block assistant')
-    if (row.resolved) outer.classList.add('resolved')
-    outer.dataset.line = String(row.id)
-    outer.dataset.startTime = lineClock(row).time
-    // Keep the sender and body inside one CodeMirror block and stream index.
-    const frame = el('div', 'block-frame')
-    outer.append(frame)
-    const body = el('div', 'message-text')
-    body.append(receivedMessage(row, this.settings))
-    frame.append(body)
-    outer.onclick = event => {
-      const target = (event.target as HTMLElement).closest('a')
-      if (target && !target.matches('.recipient-tag, .message-author')) { event.preventDefault(); this.link(target.getAttribute('href')!) }
-    }
-    return outer
-  }
-}
-
-type DisplayHandlers = Pick<Handlers, 'link'> & Partial<Pick<Handlers, 'ranges'>> & { days?: boolean }
-
-// Both the writable stream and read-only panes use these exact decorations,
-// widgets and text links. Only the writer has a draft.
-function streamLayout(readRows: () => Line[], settings: Settings, handlers: DisplayHandlers) {
-  function blocks(state: EditorState) {
-    const rows = readRows()
-    const decorations = []
-    let lastDay = ''
-    for (const [i, row] of rows.entries()) {
-      const line = state.doc.line(i + 1)
-      const { day } = lineClock(row)
-      const startsDay = day && day !== lastDay && !row.resolved && handlers.days !== false
-      if (startsDay) {
-        decorations.push(Decoration.widget({ widget: new DayBreak(day), block: true, side: -1 }).range(line.from))
-        lastDay = day
-      }
-      const widget = row.kind === 'action' ? new ActionBlock(row)
-        : row.kind === 'received' ? new Bubble(row, handlers.link, settings) : null
-      if (widget) decorations.push(Decoration.replace({ widget, block: true, inclusive: true }).range(line.from, line.to))
-    }
-    return Decoration.set(decorations, true)
-  }
-  const widgets = StateField.define({
-    create: blocks,
-    update(value, tr) { return tr.effects.some(e => e.is(refresh)) ? blocks(tr.state) : value.map(tr.changes) },
-    provide: field => [EditorView.decorations.from(field), EditorView.atomicRanges.of(view => view.state.field(field))]
-  })
+function draftLayout(settings: Settings, handlers: Handlers) {
   function inline(state: EditorState) {
-    const rows = readRows()
-    const values = [], links = []
-    for (let i = 1; i <= state.doc.lines; i++) {
-      const row = rows[i - 1]
-      if (row?.kind === 'action' || row?.kind === 'received') continue
-      const line = state.doc.line(i)
-      values.push(Decoration.line({ attributes: {
-        class: row ? lineClass(row, rows[i - 2]) + (row.resolved ? ' resolved' : '') : handlers.ranges ? 'draft' : '',
-        ...(row && { 'data-line': String(row.id), 'data-start-time': lineClock(row).time })
-      } }).range(line.from))
-      if (row?.receiptSource !== undefined) continue
-      if (!row && handlers.ranges) {
-        for (const { start, end, target } of handlers.ranges(line.text)) {
-          values.push(Decoration.mark({ class: 'range-preview', attributes: { title: target ?? 'loading range…' } })
-            .range(line.from + start, line.from + end))
-        }
-      }
-      for (const tag of tags(line.text, settings)) {
-        const receipt = row?.deliveries?.[tag.to]
-        const hidden = tag.label.length - shortAddress(tag.label, settings.viewer).length
-        const from = line.from + tag.start
-        if (hidden) links.push(Decoration.replace({}).range(from, from + hidden))
-        values.push(Decoration.mark({ tagName: 'a', class: 'recipient-tag', attributes: {
-          href: '/' + tag.to,
-          title: receipt ? tag.to + ' · ' + receipt : tag.to,
-          ...(receipt && { 'data-receipt': receipt })
-        } }).range(from + hidden, line.from + tag.end))
-      }
-      for (const span of linkSpans(line.text)) {
-        const from = line.from + span.start, to = line.from + span.end
-        const label = shortAddress(span.label, settings.viewer)
-        if (label !== span.href) {
-          links.push(Decoration.replace({ widget: new RangeLink(label, span.href) }).range(from, to))
-        } else {
-          values.push(Decoration.mark({ tagName: 'a', attributes: { href: span.href, class: 'line-link' } }).range(from, to))
-        }
+    const line = state.doc.line(1)
+    const values = [Decoration.line({ class: 'draft' }).range(0)], links = []
+    for (const { start, end, target } of handlers.ranges(line.text)) {
+      values.push(Decoration.mark({ class: 'range-preview', attributes: { title: target ?? 'loading range…' } })
+        .range(start, end))
+    }
+    for (const tag of tags(line.text, settings)) {
+      const hidden = tag.label.length - shortAddress(tag.label, settings.viewer).length
+      if (hidden) links.push(Decoration.replace({}).range(tag.start, tag.start + hidden))
+      values.push(Decoration.mark({ tagName: 'a', class: 'recipient-tag', attributes: {
+        href: '/' + tag.to, title: tag.to
+      } }).range(tag.start + hidden, tag.end))
+    }
+    for (const { start, end, label, href } of linkSpans(line.text)) {
+      const display = shortAddress(label, settings.viewer)
+      if (display !== href) {
+        links.push(Decoration.replace({ widget: new RangeLink(display, href) }).range(start, end))
+      } else {
+        values.push(Decoration.mark({ tagName: 'a', attributes: { href, class: 'line-link' } }).range(start, end))
       }
     }
     return { marks: Decoration.set(values, true), links: Decoration.set(links, true) }
@@ -166,7 +72,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
     ]
   })
   return [
-    widgets, marks, EditorView.lineWrapping,
+    marks, EditorView.lineWrapping,
     EditorView.clipboardOutputFilter.of(plain),
     EditorView.domEventHandlers({
       keydown(event) {
@@ -174,21 +80,6 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
         // Plain End still moves to the end of the current line.
         return (event.key === 'End' && (event.ctrlKey || event.metaKey)) ||
           (event.key === 'ArrowDown' && event.metaKey)
-      },
-      scroll(_, view) {
-        // CodeMirror also measures when a virtual gap intersects the screen,
-        // potentially before the native scroll event. Preserve the position
-        // after user input across that synchronous layout pass only.
-        const box = view.scrollDOM
-        if (box.scrollHeight - box.clientHeight - box.scrollTop < 2) return
-        const y = box.scrollTop + box.clientHeight / 2 - view.documentPadding.top
-        const block = view.viewportLineBlocks.find(b => b.top <= y && b.bottom >= y)
-        if (!block) return
-        const { state } = view
-        const offset = block.bottom - box.scrollTop
-        queueMicrotask(() => {
-          if (view.state === state) restorePosition(view, block.from, offset)
-        })
       },
       click(event) {
         const agent = (event.target as HTMLElement).closest('a.recipient-tag')
@@ -207,65 +98,7 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
   ]
 }
 
-// Anchor to a logical row, including when the viewport is inside a tall
-// widget with no text cursor. Its bottom excludes any change in the date
-// divider or spacing above it as earlier rows become available.
-function readingPosition(view: EditorView) {
-  const box = view.scrollDOM
-  const block = view.lineBlockAtHeight(box.scrollTop + box.clientHeight / 2 - view.documentPadding.top)
-  return { pos: block.from, offset: block.bottom - box.scrollTop }
-}
-
-function restorePosition(view: EditorView, pos: number, offset: number) {
-  const target = view.lineBlockAt(pos).bottom - offset
-  if (Math.abs(target - view.scrollDOM.scrollTop) > 1) {
-    view.scrollDOM.scrollTop = target
-  }
-}
-
-function restoreHistory(view: EditorView, pos: number, offset: number) {
-  restorePosition(view, pos, offset)
-  // Flush the new viewport's measurements before paint.
-  view.lineBlockAtHeight(view.scrollDOM.scrollTop)
-  restorePosition(view, pos, offset)
-}
-
-export function makeReader(parent: HTMLElement, label: string, settings: Settings, link: Handlers['link']) {
-  let rows: Line[] = []
-  const view = new EditorView({ parent, extensions: [
-    streamLayout(() => rows, settings, { link, days: label === 'stream' }),
-    EditorState.readOnly.of(true), EditorView.editable.of(false),
-    EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
-    keymap.of([{ key: 'Mod-a', run: selectCurrentLine }])
-  ] })
-  function apply(next: Line[], prepend: boolean) {
-    const box = view.scrollDOM
-    const follow = !rows.length || box.scrollHeight - box.scrollTop - box.clientHeight < 12
-    // A filtered tail can be empty until an older page arrives. There is
-    // no reading position to restore until the first visible row.
-    prepend = prepend && rows.length > 0
-    const anchor = prepend ? readingPosition(view) : undefined
-    const before = view.state.doc.toString()
-    const after = next.map(row => row.text || '\u200b').join('\n')
-    const unchanged = rows.length === next.length && rows.every((row, i) => sameLine(row, next[i]))
-    rows = next
-    if (unchanged) return
-    const tr = view.state.update({ changes: snapshotEdit(before, after), effects: refresh.of(), annotations: remote })
-    view.update([tr])
-    if (follow && !prepend) {
-      box.scrollTop = box.scrollHeight
-      view.requestMeasure({
-        read: () => box.scrollHeight,
-        write: height => { box.scrollTop = height }
-      })
-    }
-    if (anchor) restoreHistory(view, tr.changes.mapPos(anchor.pos, 1), anchor.offset)
-  }
-  return { view, apply }
-}
-
 export function makeEditor(parent: HTMLElement, draft: string, settings: Settings, handlers: Handlers) {
-  const rows: Line[] = []
   const view = new EditorView({ parent, state: EditorState.create({
     doc: soft(draft),
     extensions: [
@@ -285,7 +118,7 @@ export function makeEditor(parent: HTMLElement, draft: string, settings: Setting
         })
         return changes.length ? [tr, { changes, sequential: true }] : tr
       }),
-      streamLayout(() => rows, settings, handlers), protectLines, history(),
+      draftLayout(settings, handlers), protectLines, history(),
       EditorView.contentAttributes.of({ 'aria-label': 'draft', spellcheck: 'true', autocapitalize: 'sentences' }),
       // Leave the top fade and the space for touch controls clear.
       EditorView.scrollMargins.of(() => ({

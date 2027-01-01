@@ -13,7 +13,7 @@ import { defaults } from '../server.mjs'
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const silent = { async *streamModel() {} }
 const artificial = id => creation({ id, type: 'artificial', model: { provider: 'test', name: 'silent' } })
-test('browser writes, paginates, protects history and receives live messages through a real rootnet host', {timeout: 90000}, async t => {
+test('browser writes, paginates, protects history and receives live messages through a real rootnet host', {timeout: 150000}, async t => {
   const temp = mkdtempSync(join(tmpdir(), 'stream-e2e-'))
   const dir = join(temp, '@root', '@koopuluri')
   const setup = new AgentRuntime(silent)
@@ -32,8 +32,7 @@ test('browser writes, paginates, protects history and receives live messages thr
   const inboxConfig = {event:inboxAddress+'/events/ready',tool:inboxAddress+'/tools/deliver'}
   inbox.act({function:'createTool',args:{id:'deliver',description:'collect',input:{},output:{},execute:'async () => true'}})
   inbox.act({function:'grant',args:{to:me.address,permission:'call',target:inboxConfig.tool}})
-  // serve() requires exactly one natural root. Use a second, model-less
-  // root with real grants and override only its creation type in the browser.
+  // A separate root with explicit grants for live browsing.
   const reader = setup.create(join(temp,'@root','@reader'),[creation({id:'reader',type:'artificial',model:null})])
   reader.act({function:'grant',args:{to:me.address,permission:'look',target:reader.address+'/stream'}})
   reader.act({function:'grant',args:{to:me.address,permission:'listen',target:reader.address+'/events/experience/end'}})
@@ -511,9 +510,16 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(cm.locator('a.line-link').last()).toBeAttached()
     await expect(draft).toBeInViewport({ratio:1})
     await expect.poll(draftY).toBeGreaterThan(680)
-    await cm.locator('a.line-link').last().click()
-    await expect(page.locator('dialog.reference[open]')).toContainText('natural')
-    await page.getByRole('button',{name:'close reference'}).click()
+    async function openTab(anchor) {
+      const pending = page.context().waitForEvent('page',{timeout:5000})
+      await anchor.click()
+      const tab = await pending
+      await expect(tab.locator('.reader')).toBeVisible()
+      return tab
+    }
+    const creationTab = await openTab(cm.locator('a.line-link').last())
+    await expect(creationTab.locator('pre')).toContainText('natural')
+    await creationTab.close()
     // A failure does not restore the draft or prevent delivery to the other tags.
     await draft.click()
     await page.keyboard.insertText('ask  later')
@@ -604,7 +610,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.keyboard.press('Backspace')
     // Count visible lines, including prior sends and errors but not receipts or activity.
     const visible=()=>owner.resolve([[0,null]]).filter(e=>e.type==='thought' ||
-      (e.type==='action' ? !['listen','unlisten'].includes(e.content.function) :
+      (e.type==='action' ? !['listen','unlisten','look'].includes(e.content.function) :
         e.metadata.failed || (e.metadata.function==='message' && e.metadata.to)))
     const from=n=>visible().at(-n).index
     const historyReads = []
@@ -665,10 +671,10 @@ test('browser writes, paginates, protects history and receives live messages thr
     const reply = cm.locator('.bubble-block.assistant').filter({hasText:'reply ^'})
     await expect(reply.locator('.message-text')).toHaveText('@π: reply ^')
     await expect(reply.locator('.message-text a:not(.message-author)')).toHaveAttribute('title',range(arrival,arrival+1))
-    const lookup = page.waitForRequest(req=>new URL(req.url()).searchParams.get('target')===range(arrival,arrival+1),{timeout:5000})
-    await bare.locator('a.line-link').click()
-    await lookup
-    await expect.poll(()=>page.evaluate(()=>window.getSelection()?.toString())).toContain('arrived during send')
+    const referenceTab = await openTab(bare.locator('a.line-link'))
+    await expect(referenceTab.locator('.reader')).toContainText('arrived during send')
+    await expect(referenceTab.locator('.compact')).toHaveCount(1)
+    await referenceTab.close()
     await expect(page.locator('.notice')).toHaveCount(0)
     // Repeated conflicts leave the original draft intact and send nothing.
     const busy = owner.stream.length
@@ -764,11 +770,14 @@ test('browser writes, paginates, protects history and receives live messages thr
     assert.equal(owner.stream.length,refused)
     assert(!existsSync(join(dir,'stream/assets/cancelled.txt')))
     await page.unroute('**/api/thought')
-    // Browse with a page-scoped listener, without recording looks.
+    // Subscribe before recording looks, even when opening a busy stream.
     await page.getByRole('button',{name:'dismiss'}).click()
     const remembered = peer.thought('a remembered experience')
     for (let i=0;i<25;i++) peer.thought('background ' + i)
-    peer.act({function:'updateAttention',args:[[peer.stream.length,null]]})
+    peer.act({function:'updatePointer',args:{name:'inner',selection:[remembered]}})
+    peer.act({function:'updatePointer',args:{name:'notes',selection:['inner',remembered+1]}})
+    const attentionStart = peer.stream.length
+    peer.act({function:'updateAttention',args:['notes',[attentionStart,null]]})
     peer.act({function:'look',args:{target:pi.address+'/stream['+remembered+']'},reactToResult:false})
     const unchanged = peer.stream.length
     const event = pi.address + '/events/experience/end'
@@ -788,186 +797,181 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(home).toHaveCSS('text-decoration-line','none')
     await expect(root).toHaveCSS('color','rgba(0, 0, 0, 0.5)')
     assert.equal(decodeURI(new URL(page.url()).pathname),'/'+pi.address)
-    await expect(page.locator('.pane .editor-host .cm-editor')).toHaveCount(2)
+    const view = page.locator('.reader')
+    await expect(view).toBeVisible()
     await expect(page.locator('[contenteditable=true], .draft')).toHaveCount(0)
-    const left = page.locator('.pane.stream'), top = page.locator('.pane.attention')
-    const panes=await page.locator('.agent-panes').boundingBox()
-    assert(panes.y>=(await root.boundingBox()).height)
     assert.deepEqual(eventRequests.at(-1),['POST',pi.address,'1'])
     await expect(dot).toHaveAttribute('title',pi.address+' idle')
-    assert.equal(panes.x+panes.width/2,page.viewportSize().width/2)
-    const resultLink = left.locator('.detail[data-line="' + (unchanged - 1) + '"] .line-link')
-    await expect(resultLink).toHaveAttribute('href', pi.address+'/stream['+remembered+']')
-    await resultLink.click()
-    await expect(page.locator('dialog.reference[open]')).toContainText('a remembered experience')
-    await page.getByRole('button',{name:'close reference'}).click()
-    await expect(top.locator('.resolved')).toContainText('a remembered experience')
-    await expect(left).toContainText('background 24')
-    await expect(left).not.toContainText('background 0')
-    for (const pane of [left,top]) {
-      const area = await pane.boundingBox(), bar = await pane.locator('.pane-bar').boundingBox()
-      await expect(pane.locator('h2')).toHaveCSS('font-size','15px')
-      await expect(pane.locator('h2')).toHaveCSS('font-weight','440')
-      await expect(pane.locator('h2')).toHaveCSS('color','rgb(17, 17, 17)')
-      // Chrome can round 1.5% alpha to 4/255.
-      await expect(pane.locator('.pane-bar')).toHaveCSS('background-color',/^rgba\(17, 17, 17, 0\.01[56]\)$/)
-      await expect(pane.locator('h2')).toHaveCSS('text-align','center')
-      await expect(pane.locator('.pane-bar')).toHaveCSS('border-bottom-color','rgba(0, 0, 0, 0.05)')
-      assert.equal(bar.x,area.x)
-      assert.equal(bar.y,area.y)
-      assert.equal(bar.width,await pane.evaluate(el=>el.clientWidth))
-      assert.equal((await pane.locator('.cm-scroller').boundingBox()).y,bar.y+bar.height)
-    }
-    // Ordinary rows and inline JSON stay in place when clicked.
-    for (const row of [top.locator('.resolved').first(), left.locator('.action-block').last()]) {
-      await row.click()
-      await expect(page.locator('dialog[open]')).toHaveCount(0)
-    }
-    await expect(left.locator('.action-block').last()).toBeInViewport()
-    await left.locator('.cm-scroller').evaluate(el=>{el.scrollTop=0})
-    await expect(left).toContainText('background 0')
+    await expect(view.locator('.pointer')).toHaveText('notes')
+    await expect(view.locator('.full-stream')).toHaveCount(0)
+    await expect(view).not.toContainText('background 24')
     assert.equal(peer.stream.length,unchanged)
     assert.equal(subscriptions().length,1)
     const sub = subscriptions()[0].index
     const visited = () => Array.from({length:owner.stream.length-sub},(_,i)=>owner.stream.read(sub+i))
-    const assertNoLooks = () => assert(!owner.resolve([[0,null]]).some(e=>e.type==='action' && e.content.function==='look'))
-    assertNoLooks()
-    await left.locator('.cm-scroller').evaluate(el=>{el.scrollTop=el.scrollHeight})
-    owner.act({function:'message',args:{to:pi.address,message:'hello **there** @π'},reactToResult:false})
-    for (const pane of [left,top]) {
-      await expect(pane.locator('.bubble-block .message-author').last()).toHaveText(me.address)
-      await expect(pane.locator('.bubble-block .message-author').last()).toHaveAttribute('href','/'+me.address)
-      await expect(pane.locator('.bubble-block .message-text strong').last()).toHaveText('there')
-      await expect(pane.locator('.bubble-block .recipient-tag').last()).toHaveAttribute('href','/'+pi.address)
-    }
-    for (const width of [1440,800,390,1080]) {
-      await page.setViewportSize({width,height:740})
-      for (const pane of [left,top]) {
-        const message = pane.locator('.bubble-block').last()
-        await messageMetadata(message,message.locator('.block-frame'))
-      }
-    }
-    const block = left.locator('.action-json').last()
-    await expect(block).toHaveCSS('font-size','13px')
-    await expect(block).toHaveCSS('font-family',/Geist Mono/)
-    await expect(block.locator('.json-key').first()).toHaveText('"function"')
-    assert.deepEqual(JSON.parse(await block.textContent()),{function:'react',args:{}})
-    await expect(top.locator('.message-author').last()).toHaveCSS('font-size','15px')
-    await expect(top.locator('.bubble-block .block-frame').last()).toHaveCSS('padding','16px')
+    const targets = () => visited().filter(e=>e.type==='action' && e.content.function==='look').map(e=>e.content.args.target)
+    assert.deepEqual(targets(),[pi.address+'/stream',pi.address+'/attention',pi.address+`/stream[${attentionStart}-${unchanged-1}]`])
+    const notesTab = await openTab(view.locator('.pointer'))
+    await expect(notesTab.locator('.pointer')).toHaveText('inner')
+    await expect(notesTab.locator('.reader')).toContainText('background 0')
+    await expect(notesTab.locator('.reader')).not.toContainText('a remembered experience')
+    await notesTab.close()
+    const detailTab = await openTab(view.locator('.compact').last())
+    const snapshot = JSON.parse(await detailTab.locator('pre').textContent())
+    assert.deepEqual(snapshot,peer.stream.read(unchanged-1))
+    await expect(detailTab.locator('.address a').last()).toHaveAttribute('href','/'+pi.address)
+    await detailTab.close()
     peer.thought('new thought')
-    await expect(left).toContainText('new thought')
-    await expect(top).toContainText('new thought')
-    const replyIndex = peer.act({function:'message',args:{to:me.address,message:'ack'},reactToResult:false})
-    for (const pane of [left,top]) {
-      const action = pane.locator(`.action-block[data-line="${replyIndex}"]`)
-      const annotation = pane.locator(`.receipt[data-line="${replyIndex+1}"]`)
-      await expect(annotation).toHaveText('delivered')
-      await expect(annotation).toHaveCSS('font-family',/Geist Mono/)
-      await expect(action).toHaveCSS('padding-bottom','3px')
-    }
-    assertNoLooks()
-    // A preview appears before commit, survives a second tab opening, and
-    // advances neither the agent stream nor the viewer's look history.
+    await expect(view).toContainText('new thought')
     peer.observe('stream test')
-    await expect(left).toContainText('checking')
+    await expect(view).toContainText('checking')
     await expect(dot).toHaveAttribute('title',pi.address+' active')
     const next = peer.stream.length
-    await expect(top).not.toContainText('checking')
     more.resolve()
-    await expect(left).toContainText('checking the logs')
-    assertNoLooks()
-    assert.equal(peer.stream.length, next)
-    // Both tabs share one listener until the last tab leaves.
+    await expect(view).toContainText('checking the logs')
+    assert.equal(peer.stream.length,next)
     const other = await browser.newPage()
-    await other.goto(page.url())
-    const otherStream = other.locator('.pane.stream')
+    await other.goto(page.url()+'/stream')
+    const otherStream = other.locator('.reader')
     await expect(otherStream).toContainText('checking the logs')
     await expect(other.locator('.activity')).toHaveAttribute('title',pi.address+' active')
     commit.resolve()
     await expect(dot).toHaveAttribute('title',pi.address+' idle')
-    await expect(top).toContainText('checking the logs')
-    for (const pane of [left, otherStream]) {
+    await expect(otherStream.locator('.compact').last()).toContainText('react')
+    for (const pane of [view,otherStream]) {
       await expect(pane.locator('.thought').filter({hasText:'checking the logs'})).toHaveCount(1)
     }
-    assert.equal(peer.stream.length, next + 2)
-    assert.equal(peer.stream.read(next).type, 'thought')
-    assert.equal(peer.stream.read(next).content, 'checking the logs')
+    assert.equal(peer.stream.length,next+2)
     assert.equal(subscriptions().length,1)
-    const execute = `async (self, input) => {
-  return '<img src=x>' + input
-}`
-    const definition = {id:'demo',description:'demo',input:{},output:{},execute}
-    for (const fn of ['createTool','updateTool']) {
-      const index = peer.act({function:fn,args:definition})
-      const view = left.locator(`[data-line="${index}"] .tool-definition`)
-      await expect(view).toBeVisible()
-      assert.equal(await view.locator(':scope > pre code').textContent(),execute)
-      await expect(view.locator('.tok-keyword').first()).toBeVisible()
-      await expect(view.locator('img')).toHaveCount(0)
-      await view.locator('summary').click()
-      await expect(view.locator('details pre')).toBeVisible()
-      assert.deepEqual(JSON.parse(await view.locator('details pre').textContent()),peer.stream.read(index).content)
-    }
-    await top.locator('.cm-scroller').evaluate(el=>{el.scrollTop=0})
-    await top.getByRole('link',{name:'from '+me.address}).click()
-    await expect(cm).toBeVisible()
+    peer.act({function:'updateAttention',args:[remembered,remembered,[peer.stream.length,null]]})
+    await expect(view.locator('.pointer')).toHaveCount(0)
+    await expect(view.locator('.thought')).toHaveCount(2)
+    await expect(view.locator('.thought').last()).toContainText('a remembered experience')
+    await otherStream.evaluate(el=>{el.scrollTop=0})
+    await expect(otherStream).toContainText('background 0')
+    await home.click()
+    await expect(draft).toContainText('continuing @π')
     peer.thought('still listening')
-    await expect(other.locator('.pane.stream')).toContainText('still listening')
-    await expect(cm.locator('.detail,.receipt')).toHaveCount(0)
-    await expect(dot).toHaveAttribute('title',pi.address+' idle')
-    const sharedActivity = activitySubscriptions().map(s=>s.index)
-    assert.equal(sharedActivity.length,2)
+    await expect(otherStream).toContainText('still listening')
     assert.equal(subscriptions()[0].index,sub)
     await other.close()
     await expect.poll(()=>subscriptions().length).toBe(0)
     assert(visited().some(e=>e.content?.function==='unlisten' && e.content.args.index===sub))
-    assert.deepEqual(activitySubscriptions().map(s=>s.index),sharedActivity)
-    await expect(draft).toContainText('continuing @π')
-    await expect(send).toBeVisible()
-    const manual = owner.act({function:'listen',args:{event}})
-    await page.goto(link.origin+'/'+pi.address)
-    await expect(left).toBeVisible()
-    await page.reload()
-    await expect(left).toBeVisible()
+    const visit = path => page.goto(link.origin+'/'+path)
+    const indices = () => view.locator('[data-line]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.line)))
+    await visit(pi.address+`/stream[0-1, notes, ${remembered}, 0]`)
+    await expect.poll(indices).toEqual([0,1,remembered,remembered+1,remembered,0])
+    assert.equal(targets().at(-1),pi.address+`/stream[0-1,notes,${remembered},0]`)
+    await expect(view.locator('.gap')).toHaveCount(3)
+    await expect(view.locator('.gap').first()).toHaveCSS('padding-top','40px')
+    await expect(view.locator('.gap').first()).toHaveCSS('padding-bottom','40px')
+    await expect(view.locator('.full-stream')).toHaveAttribute('href','/'+pi.address+'/stream')
+    for (const width of [1440,390,1080]) {
+      await page.setViewportSize({width,height:740})
+      await expect(view.locator('time').first()).toBeVisible()
+      await expect(view.locator('.index').last()).toHaveCSS('font-size','13px')
+      await expect(view.locator('.text-line').first()).toHaveCSS('font-size','15px')
+      assert(await view.evaluate(el=>el.scrollWidth===el.clientWidth))
+      const area=await view.locator('.entry').first().boundingBox()
+      assert(Math.abs(area.x+area.width/2-width/2)<1)
+      const stamp=await view.locator('time').first().boundingBox()
+      const number=await view.locator('.index').first().boundingBox()
+      const content=await view.locator('.compact').first().boundingBox()
+      assert.equal(content.height,21)
+      if (width >= 820) {
+        assert.equal(number.x+number.width,area.x-16)
+        assert.equal(stamp.x,area.x+area.width+8)
+        assert.equal(stamp.y,content.y)
+      } else {
+        assert(number.x>=area.x && stamp.x+stamp.width<=area.x+area.width)
+        assert(stamp.y<content.y)
+      }
+    }
+    await view.locator('.full-stream').click()
+    await expect(view.locator('.entry').last()).toContainText('still listening')
+    await expect.poll(()=>view.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeLessThan(2)
+    await visit(me.address+'/stream[0,1,0]')
+    await expect.poll(indices).toEqual([0,1,0])
+    owner.thought('not in the snapshot')
+    await expect(dot).toHaveAttribute('data-state','idle')
+    await visit(me.address+'/stream')
+    await expect(view).toContainText('not in the snapshot')
+    const fresh = owner.thought('fresh on the full page')
+    await expect(view).toContainText('fresh on the full page')
+    assert.equal(owner.stream.length,fresh+1)
+    assert.equal(targets().filter(t=>t===me.address+'/stream[0,1,0]').length,1)
+    const selfEvent = me.address+'/events/experience/end'
+    assert(!owner.subscriptions.some(s=>s.event===selfEvent))
+    // A cyclic listen is rejected, but the underlying look still works.
+    owner.act({function:'grant',args:{permission:'listen',to:memory.address,target:selfEvent}})
+    const listener = second.act({function:'listen',args:{event:selfEvent}})
+    second.thought('static memory')
+    await visit(memory.address)
+    await expect(view).toContainText('static memory')
+    await expect(dot).toHaveAttribute('data-state','idle')
+    assert(visited().some(e=>e.content?.error==='automatic subscription cycle'))
+    assert.deepEqual(eventRequests.at(-1),['GET',pi.address,null])
+    second.act({function:'unlisten',args:{index:listener}})
     await home.click()
-    await expect(page.locator('.address')).toHaveText(me.address)
-    await expect(cm).toBeVisible()
-    assert.equal(subscriptions()[0].index,manual)
-    owner.act({function:'unlisten',args:{index:manual}})
-    assertNoLooks()
-    // A visited natural history must skip both a hidden tail and a hidden
-    // middle page. Attention continues to show the underlying observations.
+    await expect(draft).toBeVisible()
+    await expect(cm.locator('.error').last()).toContainText('automatic subscription cycle')
+    // Close the first event stream after a repeated cursor. The next
+    // subscription must restore the tail, including entries missed offline.
     const remote = host.agents.find(a=>a.address===reader.address)
-    remote.thought('before the hidden pages')
-    for(let i=0;i<settings.pageSize*2;i++) remote.observe('middle bookkeeping '+i)
-    for(let i=0;i<settings.pageSize;i++) remote.thought('visible history '+i)
-    for(let i=0;i<settings.pageSize*2;i++) remote.observe('tail bookkeeping '+i)
-    const creationRead = url => url.pathname==='/api/read' && url.searchParams.get('target')===reader.address+'/stream[0]'
-    await page.route(creationRead,async route=>{
-      const response=await route.fetch()
-      const rows=await response.json()
-      rows[0].content.type='natural'
-      await route.fulfill({response,json:rows})
+    for (let i=0;i<32;i++) remote.thought('remote note '+i)
+    await page.route('**/api/events?*',route=>{
+      const cursor = 'data: '+(owner.stream.length-1)+'\n\n'
+      return route.fulfill({contentType:'text/event-stream',body:cursor+cursor})
+    },{times:1})
+    await visit(reader.address)
+    await expect(view).toContainText('remote note 31')
+    await expect(page.locator('.notice')).toContainText('offline')
+    remote.thought('while disconnected')
+    await expect(view).toContainText('while disconnected')
+    await expect(view.locator('.entry')).toHaveCount(remote.stream.length)
+    await expect(dot).toHaveAttribute('data-state','idle')
+    await expect.poll(()=>view.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeLessThan(2)
+    remote.thought('after reconnect')
+    await expect(view).toContainText('after reconnect')
+    assert.deepEqual(await indices(),Array.from({length:remote.stream.length},(_,i)=>i))
+    let refusals = 0
+    await page.route('**/api/action',route=>{
+      refusals++
+      return route.fulfill({status:400,json:{error:'permanent refusal'}})
     })
-    await page.goto(link.origin+'/'+reader.address)
-    await expect(left).toContainText('visible history 23')
-    await expect(left).not.toContainText('bookkeeping')
-    await expect(top).toContainText('tail bookkeeping 47')
-    await expect(dot).toHaveAttribute('title',pi.address+' idle')
-    const visitedBox=left.locator('.cm-scroller')
-    await expect.poll(()=>visitedBox.evaluate(el=>el.scrollTop)).toBeGreaterThan(80)
-    await visitedBox.evaluate(el=>{el.scrollTop=0})
-    await expect(left).toContainText('before the hidden pages')
-    await expect(left).not.toContainText('bookkeeping')
-    await visitedBox.evaluate(el=>{el.scrollTop=el.scrollHeight})
-    remote.observe('live bookkeeping')
-    remote.thought('after the hidden pages')
-    await expect(top).toContainText('live bookkeeping')
-    await expect(left).toContainText('after the hidden pages')
-    await expect(left).not.toContainText('live bookkeeping')
-    await page.unroute(creationRead)
-    await page.goto(link.origin)
-    await expect(cm).toBeVisible()
+    await visit(reader.address)
+    await expect(page.locator('.opening')).toHaveText('permanent refusal')
+    await page.waitForTimeout(1400)
+    assert.equal(refusals,1)
+    await page.unroute('**/api/action')
+    await visit(me.address)
+    await expect(draft).toBeVisible()
+    // Simulate snapshots exhausting the host selection budget on both the
+    // opening read and the previous page. Smaller reads go to the real host.
+    const budgetRows = Array.from({length:52},(_,i)=>owner.thought('budget row '+i))
+    const oversized = []
+    const limitRead = route=>{
+      const target = new URL(route.request().url()).searchParams.get('target')
+      const [first,last] = target.split('[')[1].slice(0,-1).split('-').map(Number)
+      if (!(last-first >= 12)) return route.continue()
+      oversized.push([first,last])
+      return route.fulfill({status:400,json:{error:'selection too large'}})
+    }
+    await page.route('**/api/read?*',limitRead)
+    await page.reload()
+    await expect(draft).toBeVisible()
+    await expect(cm).toContainText('budget row 51')
+    const visibleBudget = () => cm.locator('.thought').filter({hasText:'budget row '}).evaluateAll(
+      rows=>rows.map(row=>Number(row.dataset.line)))
+    const initial = await visibleBudget()
+    assert.deepEqual(initial,budgetRows.slice(-initial.length))
+    assert(initial.length>0 && initial.length<=settings.pageSize)
+    assert(oversized.some(([a,b])=>a===initial[0] && b>=budgetRows.at(-1)))
+    oversized.length=0
+    await box.evaluate(el=>{el.scrollTop=0})
+    await expect.poll(visibleBudget).toEqual(budgetRows.slice(-initial.length-settings.pageSize))
+    assert(oversized.some(([a,b])=>a===initial[0]-settings.pageSize && b===initial[0]-1))
+    await page.unroute('**/api/read?*',limitRead)
     // A full page of looks, followed by earlier history with tall replies.
     for (let i=0;i<30;i++) {
       owner.thought('note '+i)
@@ -985,10 +989,11 @@ test('browser writes, paginates, protects history and receives live messages thr
     }
     hiddenPage()
     await page.reload()
-    await expect(cm.locator('.action-block')).toHaveCount(looks.length)
+    await expect(cm).toContainText('reply 29')
+    await expect(cm.locator('.action-block')).toHaveCount(0)
     await expect(cm.locator('.detail .line-link')).toHaveCount(0)
     const ids=()=>cm.locator('[data-line]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.line)))
-    assert.deepEqual(await ids(),looks)
+    assert(!(await ids()).some(i=>looks.includes(i)))
     await expect(draft).toBeInViewport()
     await box.hover()
     await page.mouse.wheel(0,-540)
@@ -1159,6 +1164,20 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(writer).toBeVisible()
     assert.equal(await tabDraft(),null)
     await expect(page.locator('.notice')).toHaveCount(0)
+    // Markdown agent links preserve the full same-origin path, including Unicode.
+    peer.act({function:'createSubagent',args:[artificial('builder')]})
+    peer.act({function:'message',args:{to:me.address,message:
+      '[@builder](/@koopuluri/@π/@builder), [@base](/@koopuluri/@π/@base), [invalid](//example.org), [other](/api/config)'},reactToResult:false})
+    const linkedReply = cm.locator('.bubble-block.assistant').filter({hasText:'@builder, @base, invalid, other'}).last()
+    const builderLink = linkedReply.getByRole('link',{name:'@builder',exact:true})
+    await expect(builderLink).toHaveAttribute('href','/@koopuluri/@π/@builder')
+    await expect(linkedReply.getByRole('link',{name:'@base',exact:true})).toHaveAttribute('href','/@koopuluri/@π/@base')
+    await expect(linkedReply.locator('a[href]')).toHaveCount(3)
+    await builderLink.click()
+    await expect(root).toHaveText('@koopuluri/@π/@builder')
+    await expect(page.locator('.reader')).toBeVisible()
+    await page.goto(link.href)
+    await expect(writer).toBeVisible()
     // Give the touch viewport a full page of visible history before scrolling.
     for (let i=0;i<settings.pageSize;i++) owner.thought(`touch history ${i}`)
     const touch=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:390,height:844}})

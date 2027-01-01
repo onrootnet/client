@@ -1,15 +1,16 @@
 import { messageCodeBlock } from './action-json';
 import type { Line, Settings } from './types';
-import {agentAddress, plain, expandedPattern, shortAddress, streamPattern, tags} from './stream';
+import {address, agentAddress, plain, expandedPattern, shortAddress, streamPattern, tags} from './stream';
 
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 
-const streamLink=new RegExp('^'+streamPattern+'$','u');
+const localPattern = '(?:/' + address.source + '|' + streamPattern + ')';
+const localLink = new RegExp('^' + localPattern + '$', 'u');
 const markdown = new Marked({ renderer: {
   // Marked percent-encodes brackets in URLs. Local references stay literal.
   link({href,tokens}) {
-    if (!streamLink.test(href)) return false;
+    if (!localLink.test(href)) return false;
     return '<a href="'+href+'">'+this.parser.parseInline(tokens)+'</a>';
   },
   html({ text }) { return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'); },
@@ -54,8 +55,9 @@ export function messageBody(text: string, settings: Settings) {
   const body = DOMPurify.sanitize(markdown.parse(text, { async: false }), {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'del', 'a', 'ul', 'ol', 'li', 'pre', 'code', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'span', 'table', 'thead', 'tbody', 'th', 'tr', 'td'],
-    ALLOWED_ATTR: ['href', 'start'], ALLOWED_URI_REGEXP: /^(?:https?:\/\/|@[\p{L}\d_.\/-]+\/stream\[\d+(?:-\d+)?\]$)/iu,
+    ALLOWED_ATTR: ['href', 'start'], ALLOWED_URI_REGEXP: new RegExp('^(?:https?://|' + localPattern + '$)', 'iu'),
   });
+  for (const link of body.querySelectorAll('a[href^="/@"]')) link.className = 'recipient-tag';
   linkify(body, settings);
   for (const pre of body.querySelectorAll('pre')) {
     pre.replaceWith(messageCodeBlock(pre.textContent ?? ''));
@@ -63,16 +65,9 @@ export function messageBody(text: string, settings: Settings) {
   return body;
 }
 
-export function lineClass(row: Line, previous?: Line) {
-  if (row.receiptSource === undefined) return row.kind;
-  const adjacent = previous && previous.id === row.receiptSource && row.id === previous.id + 1 &&
-    previous.resolved === row.resolved && (previous.kind === 'sent' || previous.kind === 'action') && previous.deliveries;
-  return adjacent ? 'detail receipt adjacent' : 'detail receipt';
-}
-
 export function sameLine(a: Line, b: Line) {
   return a.id === b.id && a.kind === b.kind && a.text === b.text && a.createdAt === b.createdAt &&
-    a.receiptSource === b.receiptSource && a.resolved === b.resolved && a.author === b.author && a.recipient === b.recipient && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
+    a.author === b.author && a.recipient === b.recipient && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
 }
 
 export function receivedMessage(row: Line, settings: Settings) {

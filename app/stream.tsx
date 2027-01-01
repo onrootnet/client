@@ -1,20 +1,22 @@
 'use client'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { History, jump, type HistoryActions } from './history'
+import { History, type HistoryActions } from './history'
 import { canvas } from '../lib/canvas'
 import { draftStore } from '../lib/draft'
 import { Connection, type Activity } from '../lib/connection'
 import { makeEditor } from '../lib/editor'
-import { agentAddress, lineAddress, parseReference, plain, soft, shortAddress, submission, describe, type project } from '../lib/stream'
-import { AgentPanes } from './agent-page'
-import type { AgentPage, Experience, Line, Settings } from '../lib/types'
+import { agentAddress, lineAddress, plain, soft, shortAddress, submission, type project } from '../lib/stream'
+import { Reader } from './agent-page'
+import { route, type AgentPage } from '../lib/browse'
+import type { Line, Settings } from '../lib/types'
 
 export default function Stream() {
-  const [address] = useState(() => {
+  const [path] = useState(() => {
     try { return decodeURIComponent(location.pathname.slice(1)) }
     catch { return '' }
   })
+  const { address, resource } = route(path) ?? { address: '', resource: '' }
   const [page, setPage] = useState<AgentPage>()
   const [visiting, setVisiting] = useState(false)
   const host = useRef<HTMLDivElement>(null)
@@ -23,7 +25,6 @@ export default function Stream() {
   const [lines, setLines] = useState<Line[]>([])
   const [actions, setActions] = useState<HistoryActions>()
   const send = useRef<() => void>(() => {})
-  const dialog = useRef<HTMLDialogElement>(null)
   const editor = useRef<ReturnType<typeof makeEditor> | null>(null)
   const connection = useRef<Connection | null>(null)
   const [settings, setSettings] = useState<Settings>()
@@ -34,23 +35,12 @@ export default function Stream() {
   const [uploads, setUploads] = useState(0)
   const [notice, setNotice] = useState('')
   const [mode, setMode] = useState<'empty' | 'thought' | 'message'>('empty')
-  const [preview, setPreview] = useState<{ target: string; rows: Experience[] }>()
   const error = (cause: unknown) => setNotice(cause instanceof Error ? cause.message : String(cause))
 
   const link = useCallback((target: string) => {
-    const ref = parseReference(target)
-    if (!ref) {
-      if (/^https?:\/\//i.test(target)) window.open(target, '_blank', 'noopener,noreferrer')
-      return
-    }
-    const api = connection.current
-    if (!api) return
-    void api.reference(target).then(rows => {
-      if (connection.current !== api) return
-      if (ref.address === api.config.address && host.current && jump(host.current, ref.first, ref.last)) return
-      setPreview({ target, rows })
-      dialog.current?.showModal()
-    }).catch(cause => { if (connection.current === api) setNotice(cause.message) })
+    const local = route(target)
+    if (local?.resource && agentAddress.test(local.address)) window.open('/' + target, '_blank', 'noopener')
+    else if (/^https?:\/\//i.test(target)) window.open(target, '_blank', 'noopener,noreferrer')
   }, [])
 
   useEffect(() => {
@@ -123,13 +113,13 @@ export default function Stream() {
     async function start() {
       connection.current = api
       if (!agentAddress.test(address)) throw Error('invalid agent address')
-      const config = await api.open(address)
+      const config = await api.open(path)
       if (!alive) return
       document.title = shortAddress(address, config.address) + ' · stream'
-      if (config.address !== address) {
+      if (config.address !== path) {
         setVisiting(true)
         setSettings(config.settings)
-        await api.visit(address, setPage, setOnline)
+        await api.visit(address, resource, setPage, setOnline)
         return
       }
       setSettings(config.settings)
@@ -170,12 +160,12 @@ export default function Stream() {
     }
     function canWrite(event: Event) {
       const target = event.target
-      return cm && !cm.view.hasFocus && !dialog.current?.open && !event.defaultPrevented &&
+      return cm && !cm.view.hasFocus && !event.defaultPrevented &&
         target instanceof HTMLElement && !target.closest('a, button, input, textarea, select, summary, audio, video, [contenteditable=true], [role=textbox]') &&
         window.getSelection()?.isCollapsed
     }
     function shortcuts(event: KeyboardEvent) {
-      if (!cm || event.isComposing || event.keyCode === 229 || cm.view.composing || dialog.current?.open) return
+      if (!cm || event.isComposing || event.keyCode === 229 || cm.view.composing) return
       if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === 'p') {
         const button = document.querySelector<HTMLButtonElement>('button.inbox')
         if (button && !button.disabled) { event.preventDefault(); if (!event.repeat) button.click() }
@@ -223,13 +213,7 @@ export default function Stream() {
       editor.current = null
       connection.current = null
     }
-  }, [address, link])
-
-  const referenceDialog = <dialog ref={dialog} className="reference" onClose={() => { setPreview(undefined); editor.current?.view.focus() }}>
-      <button onClick={() => dialog.current?.close()} aria-label="close reference">×</button>
-      <small>{preview?.target}</small>
-      {preview?.rows.map(row => <p key={row.index}><small>{row.index}</small> {row.metadata.redacted ? '[redacted]' : describe(row.content)}</p>)}
-    </dialog>
+  }, [address, resource, path, link])
 
   const parts = address.split('/')
   const label = (settings?.viewer ?? '') + '/@π ' + activity.state + (activity.error ? ' — ' + activity.error : '')
@@ -237,7 +221,7 @@ export default function Stream() {
     <nav className="address" aria-label="current address">{parts.map((name, i) =>
       <Fragment key={i}>
         {i > 0 && '/'}
-        {i === parts.length - 1 ? name : <a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a>}
+        {!resource && i === parts.length - 1 ? name : <a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a>}
       </Fragment>
     )}</nav>
     <div className="pi-feed">
@@ -252,8 +236,7 @@ export default function Stream() {
   </>
   if (visiting) return <main>
     {navigation}
-    {referenceDialog}
-    {page && settings ? <AgentPanes page={page} settings={settings} address={address} link={link}
+    {page && settings ? <Reader page={page} resource={resource} address={address}
       older={() => connection.current!.older(address).catch(error)} /> :
       <div className="opening">{notice || (online ? 'opening stream…' : 'offline')}</div>}
     {page && (notice || !online) && <div className="notice" role="status">{notice || 'offline'}</div>}
@@ -279,6 +262,5 @@ export default function Stream() {
     {!settings && <div className="opening">{notice || 'opening your stream…'}</div>}
     {uploads > 0 && !notice && <div className="notice" role="status">saving {uploads === 1 ? 'file' : 'files'}…</div>}
     {notice && settings && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="dismiss">×</button></div>}
-    {referenceDialog}
   </main>
 }
