@@ -128,7 +128,9 @@ test('browser writes, paginates, protects history and receives live messages thr
       assert.equal(text.y-y,16)
       assert.equal(height-text.height,32)
       const arrow=await composer.locator('svg').boundingBox()
-      assert(Math.abs(arrow.y+arrow.height/2-y-height/2)<1)
+      // The send arrow centers on the last visual line, even when the draft wraps.
+      const lineHeight = await current.locator('.writer .draft').evaluate(el=>parseFloat(getComputedStyle(el).lineHeight))
+      assert(Math.abs(arrow.y+arrow.height/2-(text.y+text.height-lineHeight/2))<1)
     }
     const tree=page.locator('.tree')
     const root=tree.locator('.agent-row[aria-current]')
@@ -369,19 +371,37 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(sender).toHaveCSS('font-weight','540')
     await expect(sender).toHaveCSS('text-decoration-line','none')
     await expect(sender).toHaveCSS('cursor','pointer')
-    async function messageMetadata(row, frame, wide = false) {
+    async function messageMetadata(row, frame) {
       await expect(frame).toHaveCSS('box-shadow','none')
       await expect(frame).toHaveCSS('border-width','0px')
-      await frame.hover()
-      const stamps = await row.evaluate(el=>['::before','::after'].map(pseudo=>{
-        const style=getComputedStyle(el,pseudo)
-        return [style.fontSize,style.color,style.fontFamily,style.top,style.content,style.transform,style.height]
-      }))
-      const labels = [`[${await row.getAttribute('data-line')}]`,await row.getAttribute('data-start-time')]
-      for (const [i, [size,color,font,top,content,transform,height]] of stamps.entries()) {
-        assert.deepEqual([size,color,top,content],['13px','rgba(17, 17, 17, 0.5)',wide ? '16px' : '0px',JSON.stringify(labels[i])])
+      // Settle scrolling after a pane resize before measuring hover alone.
+      await frame.hover({trial:true})
+      await page.mouse.move(0,0)
+      const before = await row.boundingBox()
+      await page.mouse.move(before.x+10,before.y+20)
+      assert.deepEqual(await row.boundingBox(),before)
+      const {stamps, start, end, time} = await row.evaluate(el=>{
+        const area = el.closest('.cm-scroller, .canvas').getBoundingClientRect()
+        const tree = document.querySelector('.tree').getBoundingClientRect()
+        const start = Math.max(area.left,tree.bottom > area.top ? tree.right : 0)
+        const line = el.dataset.line
+        el.dataset.line = '18701'
+        const stamps = ['::before','::after'].map(pseudo=>{
+          const style = getComputedStyle(el,pseudo)
+          const left = el.getBoundingClientRect().left + parseFloat(style.left)
+          return {left,right:left+parseFloat(style.width),size:style.fontSize,color:style.color,
+            font:style.fontFamily,top:style.top,content:style.content,transform:style.transform}
+        })
+        el.dataset.line = line
+        return {stamps,start,end:area.right,time:el.dataset.startTime}
+      })
+      assert.match(time,/^\d{2}:\d{2}:\d{2}$/)
+      assert(stamps[0].left >= start && stamps[0].right < before.x, 'index in left margin')
+      assert(stamps[1].left > before.x+before.width && stamps[1].right <= end, 'time in right margin')
+      for (const [i,{size,color,font,top,content,transform}] of stamps.entries()) {
+        assert.deepEqual([size,color,top,transform],['13px','rgba(17, 17, 17, 0.4)','16px','none'])
+        assert.equal(content,JSON.stringify(i ? time : '[18701]'))
         assert.match(font,/Geist Mono/)
-        assert.equal(transform,wide ? 'none' : `matrix(1, 0, 0, 1, 0, -${parseFloat(height)})`)
       }
     }
     await messageMetadata(incoming,incoming.locator('.block-frame'))
@@ -435,11 +455,12 @@ test('browser writes, paginates, protects history and receives live messages thr
     assert.equal(await receipt.evaluate(textLeft),await sent.evaluate(textLeft))
     await expect(sent).toHaveCSS('background-color','rgb(239, 246, 255)')
     await expect(sent).toHaveCSS('padding','16px')
-    await messageMetadata(cm.locator('.sent'),sent)
-    await page.setViewportSize({width:1440,height:740})
-    await messageMetadata(cm.locator('.sent'),sent,true)
-    await messageMetadata(incoming,incoming.locator('.block-frame'),true)
-    await page.setViewportSize({width:1080,height:740})
+    for (const width of [1440,800,390,1080]) {
+      await page.setViewportSize({width,height:740})
+      await layout()
+      await messageMetadata(cm.locator('.sent'),sent)
+      await messageMetadata(incoming,incoming.locator('.block-frame'))
+    }
     await expect(sent.locator('button')).toHaveCount(0)
     await expect(cm.locator('.thought').filter({hasText:'ask @π hello'})).toHaveCount(0)
     const latestMessage = agent => agent.resolve([[0,null]]).findLast(row => row.metadata.function === 'message' && row.metadata.to)
@@ -837,6 +858,13 @@ test('browser writes, paginates, protects history and receives live messages thr
       await expect(pane.locator('.bubble-block .message-text strong').last()).toHaveText('there')
       await expect(pane.locator('.bubble-block .recipient-tag').last()).toHaveAttribute('href','/'+pi.address)
     }
+    for (const width of [1440,800,390,1080]) {
+      await page.setViewportSize({width,height:740})
+      for (const pane of [left,top]) {
+        const message = pane.locator('.bubble-block').last()
+        await messageMetadata(message,message.locator('.block-frame'))
+      }
+    }
     const block = left.locator('.action-json').last()
     await expect(block).toHaveCSS('font-size','13px')
     await expect(block).toHaveCSS('font-family',/Geist Mono/)
@@ -1082,7 +1110,8 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.keyboard.insertText('long draft '.repeat(500))
     const writingBox=page.locator('.writer .cm-scroller')
     await expect.poll(draftY).toBeLessThan(0)
-    await expect.poll(()=>draft.evaluate(el=>el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(900)
+    // Scroll offsets round to pixels; wrapped line boxes retain fractions.
+    await expect.poll(()=>draft.evaluate(el=>Math.round(el.getBoundingClientRect().bottom))).toBeLessThanOrEqual(page.viewportSize().height)
     assert.equal(await writingBox.evaluate(el=>el.scrollTop),0)
     await page.keyboard.press('Meta+a')
     await page.keyboard.insertText('first line')
@@ -1111,6 +1140,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await touch.evaluate(()=>document.fonts.ready)
     await expect(touch.locator('.agent-row')).toHaveCount(3)
     await layout(touch)
+    assert((await touch.locator('.composer').boundingBox()).width >= 340)
     const latestY=(await touchDraft.boundingBox()).y
     await touch.keyboard.insertText('a private touch note')
     await aligned(touch)

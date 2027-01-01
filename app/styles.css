@@ -13,7 +13,7 @@ main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); gri
 .cm-editor { outline: none !important; }
 .cm-editor .cm-scroller { font: inherit; letter-spacing: inherit; }
 .editor-host > .cm-editor > .cm-scroller { overflow: auto; scrollbar-gutter: stable both-edges; mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 22%) 12px, rgb(0 0 0 / 78%) 32px, black 48px); }
-.editor-host > .cm-editor > .cm-scroller > .cm-content { margin-inline: auto; flex: 0 1 714px; min-width: 0; padding: 80px 82px var(--tail-room, 0px); }
+.editor-host > .cm-editor > .cm-scroller > .cm-content { margin-inline: auto; flex: 0 1 714px; min-width: 0; padding: 80px var(--gutter) var(--tail-room, 0px); }
 .editor-host > .cm-editor > .cm-scroller > .cm-content > .cm-line { padding: 0 0 var(--space-related); }
 .cm-activeLine { background: transparent; }
 .line-block { padding-bottom: var(--space-related); }
@@ -22,6 +22,7 @@ main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); gri
 .asset-block a { color: var(--accent); text-underline-offset: 3px; }
 .block-frame { white-space: normal; border: 1px solid var(--line); border-radius: 6px; overflow: clip; min-width: 0; }
 .editor-host {
+  --metadata-color: rgb(17 17 17 / 40%);
   --user-ink: #0279af;
   --bubble-radius: 16px;
 }
@@ -88,41 +89,29 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
   font: 400 13px/1.5 var(--stream-mono); color: var(--muted); user-select: none;
 }
 .stream-day::before, .stream-day::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
-.editor-host [data-start-time] { position: relative; }
-:where([data-pointer]) .editor-host [data-start-time]:hover::after {
-  content: attr(data-start-time); position: absolute; left: calc(100% + var(--space-detail));
-  top: var(--stamp-inset, 0px); padding-top: inherit; pointer-events: none; user-select: none;
-  white-space: nowrap;
-}
-.editor-host { container-type: inline-size; }
-
-/* Keep numbers beside the first visual row, including full-width widgets. */
-.editor-host [data-line] { position: relative; }
-.editor-host [data-line]::before {
-  position: absolute; right: calc(100% + 16px); top: var(--stamp-inset, 0px);
-  user-select: none; pointer-events: none;
-  width: max-content; white-space: nowrap; overflow-wrap: normal; word-break: normal;
-  text-align: right; direction: ltr;
-}
-.editor-host [data-line]::before, .editor-host [data-start-time]::after {
-  font: 400 13px/21px var(--stream-mono); font-variant-numeric: tabular-nums;
-  color: rgb(17 17 17 / 50%); letter-spacing: 0;
-}
-:where([data-pointer]) .editor-host [data-line]:hover::before {
-  content: "[" attr(data-line) "]";
-}
-@container (max-width: 480px) {
-  .editor-host > .cm-editor > .cm-scroller > .cm-content { padding-inline: 18px; }
-  .editor-host [data-line]::before, :where([data-pointer]) .editor-host [data-start-time]:hover::after {
-    top: 0; line-height: 17px; transform: translateY(-100%); background: var(--paper); padding: 0;
+/* Reserve both margins before hover so labels never reflow the row. */
+main { --gutter: 18px; }
+@media (any-hover: hover) {
+  main { --gutter: 82px; }
+  .editor-host [data-line] { position: relative; }
+  :where([data-pointer]) .editor-host [data-line]:hover::before,
+  :where([data-pointer]) .editor-host [data-start-time]:hover::after {
+    position: absolute; top: var(--stamp-inset, 0px); width: max-content;
+    pointer-events: none; user-select: none; white-space: nowrap; direction: ltr;
+    font: 400 13px/21px var(--stream-mono); font-variant-numeric: tabular-nums;
+    color: var(--metadata-color); letter-spacing: 0;
   }
-  .editor-host [data-line]::before { left: 0; right: auto; }
-  :where([data-pointer]) .editor-host [data-start-time]:hover::after { right: 0; left: auto; }
+  :where([data-pointer]) .editor-host [data-line]:hover::before {
+    content: "[" attr(data-line) "]"; right: calc(100% + 16px);
+  }
+  :where([data-pointer]) .editor-host [data-start-time]:hover::after {
+    content: attr(data-start-time); left: calc(100% + var(--space-detail));
+  }
 }
 
 .editor-host .detail, .editor-host .error { color: #797a73; overflow-wrap: anywhere; }
 .editor-host .error { color: #ae4032; }
-.editor-host .receipt { color: rgb(17 17 17 / 40%); font: 400 13px/21px var(--stream-mono); letter-spacing: 0; }
+.editor-host .receipt { color: var(--metadata-color); font: 400 13px/21px var(--stream-mono); letter-spacing: 0; }
 .line-block:has(+ .receipt.adjacent) { padding-bottom: 3px; }
 .sent + .receipt.adjacent { padding-left: 16px; }
 .reference { background: var(--paper); color: var(--ink); border-radius: 10px; border: 1px solid var(--line); box-shadow: 0 6px 30px #171d1514; }
@@ -167,10 +156,9 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 
 /* History and draft share one scroll surface. */
 .canvas {
-  min-height: 0; container-type: inline-size; overflow: auto; overscroll-behavior: contain;
+  min-height: 0; overflow: auto; overscroll-behavior: contain;
   padding-inline: var(--tree-room); scrollbar-gutter: stable both-edges;
   mask-image: linear-gradient(transparent, black 48px);
-  --gutter: clamp(18px, calc((100cqw - 640px) / 2), 82px);
 }
 .history { height: auto; color: #30312e; font-weight: 440; outline: none; }
 .history-lines {
@@ -181,13 +169,6 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 .writing { overflow-anchor: none; display: flow-root; min-height: calc(100% - 48px); }
 .history .text-line { white-space: break-spaces; tab-size: 4; overflow-wrap: anywhere; min-height: calc(1lh + var(--space-related)); }
 @media (max-width: 768px) { .history-lines { padding-top: 48px; } }
-@container (max-width: 803px) {
-  .history [data-line]::before, :where([data-pointer]) .history [data-start-time]:hover::after {
-    top: 0; line-height: 17px; transform: translateY(-100%); background: var(--paper); padding: 0;
-  }
-  .history [data-line]::before { left: 0; right: auto; }
-  :where([data-pointer]) .history [data-start-time]:hover::after { right: 0; left: auto; }
-}
 /* The bubble, not its text, shares the history column. */
 .composer {
   position: relative; margin-inline: auto; cursor: text; color: #30312e;
@@ -252,7 +233,9 @@ main { --tree-room: clamp(176px, 50vw - 350px, 280px); }
   main { --tree-room: 0px; grid-template-rows: auto minmax(0, 1fr); }
   .tree { position: static; width: max-content; max-width: 100%; max-height: 26dvh; }
 }
-@media (max-width: 540px) {
+/* Two hoverable panes need room for four margins beside the tree. */
+@media (max-width: 540px), (any-hover: hover) and (max-width: 640px),
+       (any-hover: hover) and (min-width: 800px) and (max-width: 992px) {
   .agent-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
   .pane.attention { border-top: var(--divider); }
 }
