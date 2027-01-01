@@ -372,6 +372,12 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(receipt).toHaveAttribute('data-start-time',time)
     const frame = await sent.boundingBox()
     assert.equal((await receipt.boundingBox()).y - frame.y - frame.height,3)
+    const textLeft = el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects()[0].left
+    }
+    assert.equal(await receipt.evaluate(textLeft),await sent.evaluate(textLeft))
     await expect(sent).toHaveCSS('background-color','rgb(239, 246, 255)')
     await expect(sent).toHaveCSS('padding','16px')
     await expect(sent.locator('button')).toHaveCount(0)
