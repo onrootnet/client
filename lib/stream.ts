@@ -189,6 +189,13 @@ export function project(entries: Experience[], owner: string, settings: Settings
     const text = m.function === 'look' && typeof content?.reference === 'string'
       ? content.reference : m.asset?.name ?? detail(content)
     const result = row('detail', event ? event + ' · ' + text : text)
+    if (receipt && m.source === lineAddress(owner, source)) {
+      result.receiptSource = source
+      if (m.deliveredTo) {
+        const label = (address: string) => shortAddress(address, settings.viewer)
+        result.text = 'delivered to ' + label(m.deliveredTo) + (m.via?.length ? ' via ' + m.via.map(label).join(', ') : '')
+      }
+    }
     const file = m.asset?.path?.match(/^stream\/assets\/(.+)$/)?.[1]
     if (file && validName(file)) result.asset = file
     lines.push(result)

@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
-import { linkSpans, receivedMessage, sameLine } from '../lib/chat-format'
+import { lineClass, linkSpans, receivedMessage, sameLine } from '../lib/chat-format'
 import { codeBlock } from '../lib/action-json'
 import { mediaType } from '../lib/assets.mjs'
 import { lineClock } from '../lib/line-clock'
@@ -49,6 +49,7 @@ function Action({ text }: { text: string }) {
 }
 
 function textLine(row: Line, settings: Settings) {
+  if (row.receiptSource !== undefined) return row.text
   const text = plain(row.text)
   const spans = [...tags(text, settings), ...linkSpans(text)].sort((a, b) => a.start - b.start)
   const parts = []
@@ -76,7 +77,7 @@ function textLine(row: Line, settings: Settings) {
   return parts
 }
 
-const Row = memo(function Row({ row, actions }: { row: Line; actions: HistoryActions }) {
+const Row = memo(function Row({ row, actions, className }: { row: Line; actions: HistoryActions; className: string }) {
   const attrs = { 'data-line': row.id, 'data-start-time': lineClock(row).time }
   if (row.asset) return <section {...attrs} className="line-block asset-block">
     <Asset name={row.asset} actions={actions}/>
@@ -90,8 +91,8 @@ const Row = memo(function Row({ row, actions }: { row: Line; actions: HistoryAct
   if (row.kind === 'received') return <section {...attrs} className="line-block bubble-block assistant">
     <Message row={row} settings={actions.settings}/>
   </section>
-  return <div {...attrs} className={'line-block text-line ' + row.kind}>{textLine(row, actions.settings)}</div>
-}, (a, b) => a.actions === b.actions && sameLine(a.row, b.row))
+  return <div {...attrs} className={'line-block text-line ' + className}>{textLine(row, actions.settings)}</div>
+}, (a, b) => a.actions === b.actions && a.className === b.className && sameLine(a.row, b.row))
 
 function select(first: Element, last: Element) {
   const range = document.createRange()
@@ -160,13 +161,13 @@ export const History = memo(function History({ host, rows, actions }: {
       e.preventDefault()
       if (window.getSelection()?.isCollapsed) actions?.link(link.getAttribute('href')!)
     }}>
-    <div className="history-lines">{actions && rows.map(row => {
+    <div className="history-lines">{actions && rows.map((row, i) => {
       const { day } = lineClock(row)
       const divider = day && day !== previous
       if (day) previous = day
       return <Fragment key={row.id}>
         {divider && <div className="stream-day">{day}</div>}
-        <Row row={row} actions={actions}/>
+        <Row row={row} actions={actions} className={lineClass(row, rows[i - 1])}/>
       </Fragment>
     })}</div>
   </div>

@@ -361,6 +361,17 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(page.locator('[data-receipt="delivered"]')).toHaveCount(1)
     const sent=cm.locator('.sent .outgoing')
     await expect(sent).toHaveText('ask @π hello')
+    const receipt = cm.locator('.sent + .receipt')
+    await expect(receipt).toHaveText('delivered to @π')
+    await expect(receipt).toHaveCSS('font-size','13px')
+    await expect(receipt).toHaveCSS('font-family',/Geist Mono/)
+    const receiptIndex = Number(await cm.locator('.sent').getAttribute('data-line')) + 1
+    await expect(receipt).toHaveAttribute('data-line',String(receiptIndex))
+    const stamp = owner.stream.read(receiptIndex).metadata.timestamp
+    const time = await page.evaluate(t=>new Date(t).toTimeString().slice(0,8),stamp)
+    await expect(receipt).toHaveAttribute('data-start-time',time)
+    const frame = await sent.boundingBox()
+    assert.equal((await receipt.boundingBox()).y - frame.y - frame.height,3)
     await expect(sent).toHaveCSS('background-color','rgb(239, 246, 255)')
     await expect(sent).toHaveCSS('padding','16px')
     await expect(sent.locator('button')).toHaveCount(0)
@@ -465,6 +476,8 @@ test('browser writes, paginates, protects history and receives live messages thr
     await page.keyboard.press('Enter')
     await expect(cm.locator('[data-receipt="failed"]')).toHaveCount(1)
     await expect(cm.locator('.error')).toHaveText('unknown agent @missing')
+    await expect(cm.locator('.error')).toHaveCSS('font-size','15px')
+    await expect(cm.locator('.sent:has(+ .error)')).toHaveCSS('padding-bottom',await cm.locator('.thought').last().evaluate(el=>getComputedStyle(el).paddingBottom))
     await expect(draft).toHaveText('')
     const sharedLines=sent.filter({hasText:'ask @memory later @missing @π @π'})
     await expect(sharedLines).toHaveCount(3)
@@ -765,6 +778,14 @@ test('browser writes, paginates, protects history and receives live messages thr
     peer.thought('new thought')
     await expect(left).toContainText('new thought')
     await expect(top).toContainText('new thought')
+    const replyIndex = peer.act({function:'message',args:{to:me.address,message:'ack'},reactToResult:false})
+    for (const pane of [left,top]) {
+      const action = pane.locator(`.action-block[data-line="${replyIndex}"]`)
+      const annotation = pane.locator(`.receipt[data-line="${replyIndex+1}"]`)
+      await expect(annotation).toHaveText('delivered to '+me.address)
+      await expect(annotation).toHaveCSS('font-family',/Geist Mono/)
+      await expect(action).toHaveCSS('padding-bottom','3px')
+    }
     assertNoLooks()
     // A preview appears before commit, survives a second tab opening, and
     // advances neither the agent stream nor the viewer's look history.
@@ -896,6 +917,25 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(savedReply.locator('p code')).toHaveCSS('background-color','rgb(230, 229, 229)')
     // Enable an actual nested inbox only for this part of the fixture.
     const mailbox = host.agents.find(a=>a.address===inboxAddress)
+    // A broken redirect falls back to the intended recipient, without a via label.
+    second.act({function:'redirectMessages',args:{to:inboxAddress}})
+    const toMemory = () => owner.act({function:'message',args:{to:memory.address,message:'check route'}})
+    const routed = toMemory()
+    owner.act({function:'retireSubagent',args:{target:inboxAddress}})
+    const fallback = toMemory()
+    owner.act({function:'activateSubagent',args:{target:inboxAddress}})
+    second.act({function:'redirectMessages',args:{to:null}})
+    const rowAt = i => cm.locator(`[data-line="${i}"]`)
+    await expect(rowAt(routed+1)).toHaveText('delivered to @memory/@inbox via @memory')
+    await expect(rowAt(fallback+1)).toHaveText('delivered to @memory')
+    // Legacy receipt separated from its source by a different message action.
+    const timestamp = new Date().toISOString()
+    const legacyAction = () => owner.experience({type:'action',content:{function:'message',args:{to:pi.address,message:'old'}},metadata:{timestamp}})
+    const old = legacyAction(), intervening = legacyAction()
+    const legacy = owner.experience({type:'observation',content:'delivered',metadata:{timestamp,function:'message',source:me.address+'/stream['+old+']'}},'passive')
+    await expect(rowAt(legacy)).toHaveText('delivered')
+    await expect(rowAt(legacy)).toHaveCSS('font-size','13px')
+    await expect(rowAt(intervening)).toHaveCSS('padding-bottom',await rowAt(old).evaluate(el=>getComputedStyle(el).paddingBottom))
     owner.act({function:'listen',args:{event:inboxConfig.event}})
     const ready = count => mailbox.act({function:'emit',args:{event:'ready',payload:{count}}})
     writeFileSync(join(dir,'.client','settings.json'),JSON.stringify({...settings,inbox:inboxConfig}))

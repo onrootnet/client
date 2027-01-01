@@ -75,6 +75,26 @@ test('receipts use the original action address and incoming messages always rema
   assert.equal(failed[1].text,'@π — permission denied')
 })
 
+test('receipts show only recorded destinations and ordered redirects, relative to the viewer', () => {
+  const viewer = '@someone', local = { ...settings, viewer }
+  const source = lineAddress(owner, 10)
+  const receipt = observation(12,'message',source,'delivered')
+  const line = () => project([receipt],owner,local).lines[0]
+  assert.equal(line().receiptSource,10)
+  assert.equal(line().text,'delivered')
+  receipt.metadata.deliveredTo = viewer + '/@π'
+  assert.equal(line().text,'delivered to @π')
+  receipt.metadata.deliveredTo += '/@inbox'
+  receipt.metadata.via = ['@other/@relay',viewer + '/@π']
+  assert.equal(line().text,'delivered to @π/@inbox via @other/@relay, @π')
+  receipt.metadata.to = owner
+  assert.equal(line().kind,'received')
+  assert.equal(line().receiptSource,undefined)
+  assert.equal(line().text,'delivered')
+  const unrelated = observation(13,'call',source,'delivered')
+  assert.equal(render([unrelated]).lines[0].receiptSource,undefined)
+})
+
 test('tool deliveries identify the sender and inbox event independently of the invoking call', () => {
   const source = lineAddress(owner, 1)
   const message = observation(2,'message',source,'delivered')

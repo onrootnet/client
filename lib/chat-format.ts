@@ -63,9 +63,16 @@ export function messageBody(text: string, settings: Settings) {
   return body;
 }
 
+export function lineClass(row: Line, previous?: Line) {
+  if (row.receiptSource === undefined) return row.kind;
+  const adjacent = previous && previous.id === row.receiptSource && row.id === previous.id + 1 &&
+    previous.resolved === row.resolved && (previous.kind === 'sent' || previous.kind === 'action') && previous.deliveries;
+  return adjacent ? 'detail receipt adjacent' : 'detail receipt';
+}
+
 export function sameLine(a: Line, b: Line) {
   return a.id === b.id && a.kind === b.kind && a.text === b.text && a.createdAt === b.createdAt &&
-    a.resolved === b.resolved && a.author === b.author && a.recipient === b.recipient && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
+    a.receiptSource === b.receiptSource && a.resolved === b.resolved && a.author === b.author && a.recipient === b.recipient && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
 }
 
 export function receivedMessage(row: Line, settings: Settings) {

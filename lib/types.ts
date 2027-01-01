@@ -12,6 +12,7 @@ export type Experience = {
   resolved?: unknown
   metadata: {
     timestamp: string; function?: string; source?: string; from?: string; event?: string; to?: string; failed?: boolean; rejected?: boolean
+    deliveredTo?: string; via?: string[]
     author?: string; message?: string; asset?: {name: string; path: string}; redacted?: boolean; interrupted?: boolean
   }
 }
@@ -23,6 +24,7 @@ export type Line = {
   resolved?: boolean
   author?: string
   recipient?: string
+  receiptSource?: number
   asset?: string
   deliveries?: Record<string, 'saved' | 'delivered' | 'failed'>
 }

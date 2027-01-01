@@ -5,7 +5,7 @@ import { protectLines } from './line-rules'
 import { selectCurrentLine } from './line-selection'
 import { lineClock } from './line-clock'
 import { actionBlock } from './action-json'
-import { linkSpans, receivedMessage, sameLine } from './chat-format'
+import { lineClass, linkSpans, receivedMessage, sameLine } from './chat-format'
 import { defaultTag, plain, shortAddress, soft, tags, type draftRanges } from './stream'
 import { snapshotEdit } from './message-scroll'
 import type { Line, Settings } from './types'
@@ -121,9 +121,10 @@ function streamLayout(readRows: () => Line[], settings: Settings, handlers: Disp
       if (row?.kind === 'action' || row?.kind === 'received') continue
       const line = state.doc.line(i)
       values.push(Decoration.line({ attributes: {
-        class: row ? row.kind + (row.resolved ? ' resolved' : '') : handlers.ranges ? 'draft' : '',
+        class: row ? lineClass(row, rows[i - 2]) + (row.resolved ? ' resolved' : '') : handlers.ranges ? 'draft' : '',
         ...(row && { 'data-line': String(row.id), 'data-start-time': lineClock(row).time })
       } }).range(line.from))
+      if (row?.receiptSource !== undefined) continue
       if (!row && handlers.ranges) {
         for (const { start, end, target } of handlers.ranges(line.text)) {
           values.push(Decoration.mark({ class: 'range-preview', attributes: { title: target } })
