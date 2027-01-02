@@ -14,6 +14,21 @@ type ThoughtDelta = { index: number; timestamp: string; delta: string }
 type Snapshot = { activity: 'active' | 'idle' | 'offline' }
 export type Activity = { state: Snapshot['activity'] | 'failed'; error?: string }
 
+// Wait for the next tab switch or close, with a timeout only for network retries.
+function waitForVisibilityChange(signal: AbortSignal, retry?: number) {
+  return new Promise<void>(resolve => {
+    const timer = retry === undefined ? undefined : setTimeout(done, retry)
+    function done() {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', done)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    document.addEventListener('visibilitychange', done)
+    signal.addEventListener('abort', done)
+  })
+}
+
 export class Connection {
   private entries = new Map<number, Experience>()
   private lines: Line[] = []
@@ -367,7 +382,7 @@ export class Connection {
     event?: string
     refresh?: (latest?: number) => Promise<void>
   }): Promise<void> {
-    const signal = this.controller.signal
+    const closed = this.controller.signal
     const pi = this.config.address + '/@π'
     const query = new URLSearchParams({ activity: pi })
     if (visit?.event) query.set('thoughts', '1')
@@ -382,7 +397,17 @@ export class Connection {
           ? { state: 'failed', error: error || 'reaction failed' } : { state: 'idle' })
       }
     }
-    while (!signal.aborted) {
+    while (!closed.aborted) {
+      if (document.hidden) {
+        await waitForVisibilityChange(closed)
+        continue
+      }
+      // Release only the long-lived request. Reads and pending writes keep
+      // their original lifetime; the next handshake catches up from our cursor.
+      const pause = new AbortController()
+      const signal = AbortSignal.any([closed, pause.signal])
+      const visibility = () => { if (document.hidden) pause.abort() }
+      document.addEventListener('visibilitychange', visibility)
       try {
         const response = await fetch('/api/events?' + query, {
           headers, signal,
@@ -390,6 +415,7 @@ export class Connection {
         })
         if (response.status >= 400 && response.status < 500) {
           const error = (await response.json().catch(() => null))?.error
+          signal.throwIfAborted()
           // Look and listen are independent. A denied subscription may still
           // permit a single snapshot.
           if (visit?.event && response.status === 403) {
@@ -404,7 +430,7 @@ export class Connection {
         try {
           while (!signal.aborted) {
             const { value, done } = await reader.read()
-            if (done) break
+            if (done || signal.aborted) break
             pending += value
             const frames = pending.split('\n\n')
             pending = frames.pop()!
@@ -455,15 +481,18 @@ export class Connection {
       } catch (error) {
         if (error instanceof AccessError || error instanceof Refused) { this.activity({ state: 'offline' }); throw error }
         // Reopen from the same cursor after a runtime restart.
+      } finally {
+        document.removeEventListener('visibilitychange', visibility)
       }
-      if (signal.aborted) return
+      if (closed.aborted) return
       if (this.live) {
         this.live = undefined
         this.renderVisit()
       }
+      if (pause.signal.aborted) continue
       this.activity({ state: 'offline' })
       status(false)
-      await new Promise(resolve => setTimeout(resolve, 1200))
+      await waitForVisibilityChange(closed, 1200)
     }
   }
 }
