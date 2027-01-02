@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react'
-import { linkSpans, receivedMessage, sameLine } from '../lib/chat-format'
+import { linkSpans, messageLink, receivedMessage, sameLine } from '../lib/chat-format'
 import { codeBlock } from '../lib/action-json'
 import { mediaType } from '../lib/assets.mjs'
 import { lineClock } from '../lib/line-clock'
@@ -52,10 +52,11 @@ function textLine(row: Line, settings: Settings) {
   const text = plain(row.text)
   const spans = [...tags(text, settings), ...linkSpans(text)].sort((a, b) => a.start - b.start)
   const parts = []
+  const link = (href: string) => row.kind === 'sent' ? messageLink(href) : { href }
   const to = row.recipient
   if (to && !spans.some(span => 'to' in span && span.to === to)) {
     const receipt = row.deliveries?.[to]
-    parts.push(<a key="to" className="recipient-tag" href={'/' + to} data-receipt={receipt}
+    parts.push(<a key="to" className="recipient-tag" {...link('/' + to)} data-receipt={receipt}
       data-destination title={receipt ? to + ' · ' + receipt : to}>{shortAddress(to, settings.viewer)}</a>, ': ')
   }
   let end = 0
@@ -64,10 +65,10 @@ function textLine(row: Line, settings: Settings) {
     const label = shortAddress(span.label, settings.viewer)
     if ('to' in span) {
       const receipt = row.deliveries?.[span.to]
-      parts.push(<a key={span.start} className="recipient-tag" href={'/' + span.to} data-receipt={receipt}
+      parts.push(<a key={span.start} className="recipient-tag" {...link('/' + span.to)} data-receipt={receipt}
         data-destination={span.to === to || undefined} title={receipt ? span.to + ' · ' + receipt : span.to}>{label}</a>)
     } else {
-      parts.push(<a key={span.start} className="line-link" href={span.href}
+      parts.push(<a key={span.start} className="line-link" {...link(span.href)}
         title={label !== span.href ? span.href : undefined}>{label}</a>)
     }
     end = span.end
@@ -88,7 +89,9 @@ export function MessageBubble({ row, settings, ...attrs }: { row: Line; settings
 export function followLink(event: MouseEvent, open: (target: string) => void) {
   const link = (event.target as Element).closest('a[href]')
   if (!link) return false
-  if (!link.matches('[href^="/@"], [download]')) {
+  if (link.matches('[target="_blank"]')) {
+    if (!window.getSelection()?.isCollapsed) event.preventDefault()
+  } else if (!link.matches('[href^="/@"], [download]')) {
     event.preventDefault()
     if (window.getSelection()?.isCollapsed) open(link.getAttribute('href')!)
   }

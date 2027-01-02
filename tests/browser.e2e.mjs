@@ -550,12 +550,26 @@ test('browser writes, paginates, protects history and receives live messages thr
       await expect(anchor).toHaveCSS('text-decoration-line','underline')
       await expect(anchor).toHaveCSS('text-decoration-color','rgb(32, 88, 175)')
     }
-    async function openTab(anchor) {
-      const pending = page.context().waitForEvent('page',{timeout:5000})
-      await anchor.click()
-      const tab = await pending
-      await expect(tab.locator('.reader')).toBeVisible()
+    async function openTab(anchor,content='.reader') {
+      const original = page.url()
+      const [tab] = await Promise.all([context.waitForEvent('page',{timeout:5000}),anchor.click()])
+      await expect(tab.locator(content)).toBeVisible()
+      assert.equal(await tab.evaluate(()=>window.opener),null)
+      assert.equal(page.url(),original)
       return tab
+    }
+    async function checkProfileTab(anchor,address) {
+      const tab = await openTab(anchor,'.profile')
+      await checkAddress(tab,address)
+      await tab.close()
+    }
+    async function checkExternalTab(anchor) {
+      const url = 'https://example.org/'
+      await context.route(url,route=>route.fulfill({contentType:'text/html',body:'<main>website</main>'}),{times:1})
+      const tab = await openTab(anchor,'main')
+      assert.equal(tab.url(),url)
+      assert.equal(await tab.evaluate(()=>document.referrer),'')
+      await tab.close()
     }
     const creationTab = await openTab(cm.locator('a.line-link').last())
     await expect(creationTab.locator('pre')).toContainText('natural')
@@ -683,7 +697,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     const saved = cm.locator('[data-line="'+index+'"]')
     await expect(saved).toHaveText('see ^60 @π @memory')
     await expect(saved.locator('a.line-link')).toHaveAttribute('title',range(first,index))
-    await expect(saved.locator('a.line-link')).toHaveAttribute('href',range(first,index))
+    await expect(saved.locator('a.line-link')).toHaveAttribute('href','/'+range(first,index))
     page.off('request',trackHistory)
     assert(historyReads.length>0)
     // Another entry may arrive between preview and the actual append.
@@ -713,6 +727,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(reply.locator('.message-text a:not(.message-author)')).toHaveAttribute('title',range(arrival,arrival+1))
     await checkLinkStyle(bare.locator('a.line-link'))
     await checkLinkStyle(reply.locator('.message-text a:not(.message-author)'))
+    await checkProfileTab(bare.locator('.recipient-tag'),pi.address)
     const referenceTab = await openTab(bare.locator('a.line-link'))
     await expect(referenceTab.locator('.reader')).toContainText('arrived during send')
     await expect(referenceTab.locator('.outgoing')).toHaveText('@π ^')
@@ -1023,14 +1038,14 @@ test('browser writes, paginates, protects history and receives live messages thr
     remote.act({function:'grant',args:{to:me.address,permission:'message',target:reader.address}})
     const sendTo = (agent,to,message) => agent.act({function:'message',args:{to,message},reactToResult:false})
     const body = 'long '.repeat(220)+'last line'
-    const outbound = sendTo(remote,me.address,body)
+    const outbound = sendTo(remote,me.address,body+' https://example.org/')
     const inbound = remote.stream.length
     sendTo(owner,reader.address,'**reply** with `code`\n\n'+body+' '+me.address+'/stream[0]')
     sendTo(owner,reader.address,'delivered')
     const rejected = sendTo(remote,memory.address,'cannot send')
     const blue = entry(outbound).locator('.outgoing')
     const gray = entry(inbound).locator('.block-frame')
-    await expect(blue).toHaveText(me.address+': '+body)
+    await expect(blue).toHaveText(me.address+': '+body+' https://example.org/')
     await expect(blue).toHaveCSS('background-color','rgb(239, 246, 255)')
     await expect(blue.locator('.recipient-tag')).toHaveAttribute('href','/'+me.address)
     await expect(blue.locator('.recipient-tag')).toHaveAttribute('title',me.address)
@@ -1082,8 +1097,9 @@ test('browser writes, paginates, protects history and receives live messages thr
     const embedded = await openTab(gray.locator('a:not(.message-author)'))
     await expect(embedded.locator('pre')).toContainText('natural')
     await embedded.close()
-    await gray.locator('.message-author').click()
-    await checkProfile(me.address,false)
+    await checkProfileTab(gray.locator('.message-author'),me.address)
+    await checkProfileTab(blue.locator('.recipient-tag'),me.address)
+    await checkExternalTab(blue.locator('.line-link'))
     await visit(reader.address+'/stream')
     await expect(gray).toContainText('last line')
     await expect(blue).toContainText('last line')
@@ -1374,14 +1390,12 @@ test('browser writes, paginates, protects history and receives live messages thr
       await checkLinkStyle(anchor)
     }
     for (const name of ['my attention','sample','your stream']) {
-      await Promise.all([page.waitForEvent('domcontentloaded'),replyLink(name).click()])
-      await checkAddress(page,localLinks[name])
-      if (name !== 'your stream') await page.goto(link.href)
-      await expect(writer).toBeVisible()
+      const tab = await openTab(replyLink(name),name === 'your stream' ? '.writer' : '.reader')
+      await checkAddress(tab,localLinks[name])
+      await tab.close()
     }
-    await builderLink.click()
-    await checkProfile('@koopuluri/@π/@builder',true)
-    await page.goto(link.href)
+    await checkProfileTab(builderLink,'@koopuluri/@π/@builder')
+    await checkExternalTab(replyLink('website'))
     await expect(writer).toBeVisible()
     // Give the touch viewport a full page of visible history before scrolling.
     for (let i=0;i<settings.pageSize;i++) owner.thought(`touch history ${i}`)

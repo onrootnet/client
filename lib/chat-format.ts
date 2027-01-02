@@ -78,6 +78,14 @@ export function sameLine(a: Line, b: Line) {
     a.author === b.author && a.recipient === b.recipient && a.asset === b.asset && JSON.stringify(a.deliveries) === JSON.stringify(b.deliveries)
 }
 
+export function messageLink(href: string) {
+  return {
+    href: href.startsWith('@') ? '/' + href : href,
+    target: '_blank',
+    rel: /^https?:/i.test(href) ? 'noopener noreferrer' : 'noopener'
+  }
+}
+
 export function receivedMessage(row: Line, settings: Settings) {
   const body = messageBody(plain(row.text), settings)
   if (row.author) {
@@ -91,6 +99,9 @@ export function receivedMessage(row: Line, settings: Settings) {
     const first = body.firstElementChild
     if (first?.matches('p,h1,h2,h3,h4,h5,h6')) first.prepend(author, ': ')
     else body.prepend(author, ': ')
+  }
+  for (const link of body.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    Object.assign(link, messageLink(link.getAttribute('href')!))
   }
   return body
 }
