@@ -1,5 +1,5 @@
 @import "./workspace-fonts.css";
-:root { --stream-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; --bubble-bg: #f4f3f3; --paper: #fdfdfc; --ink: #111; --muted: #92948b; --line: #e9e9e3; --accent: #596852; --space-related: 1.142857em; --space-section: 32px; --space-detail: 8px; }
+:root { --bubble-bg: #f4f3f3; --paper: #fdfdfc; --ink: #111; --muted: #92948b; --line: #e9e9e3; --accent: #596852; --space-related: 1.142857em; --space-section: 32px; --space-detail: 8px; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; font-optical-sizing: auto; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
 body { font-size: 15px; font-weight: 460; line-height: calc(20 / 14); letter-spacing: -0.0064343em; }
@@ -24,11 +24,14 @@ main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); gri
   border-radius: var(--bubble-radius);
 }
 .message-text { overflow-wrap: anywhere; }
-.action-block { --stamp-inset: 14px; }
-.sent, .bubble-block { --stamp-inset: 16px; }
+.action-json, .message-text code, .stream-day, .history .index, .reader time,
+.reader a.compact, .history-row [data-start-time]::after {
+  font: 380 13px/21px var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: -.03em;
+}
 .action-json {
   margin: 0; padding: 14px 16px; border-radius: 8px; background: #f5f5f3; color: #686860;
-  font: 400 13px/1.55 var(--stream-mono); letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .action-json code { font: inherit; }
 .json-key { color: #35559a; }
@@ -44,7 +47,7 @@ main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); gri
 .message-text :is(ol, ul) { padding-left: 1.25em; }
 .message-text li + li { margin-top: .4em; }
 .message-text blockquote { padding-left: 1em; color: rgb(0 0 0 / 60%); border-left: 2px solid #cfced0; }
-.message-text code:not(pre > code) { font: 400 13px/1.5 var(--stream-mono); border-radius: 5px; padding: .1em .35em; background: #e6e5e5; }
+.message-text code:not(pre > code) { line-height: 1.5; border-radius: 5px; padding: .1em .35em; background: #e6e5e5; }
 .message-text pre.action-json { background: rgb(0 0 0 / 2%); }
 .message-text hr { margin: 3.5rem 0; border: 0; border-top: 1px solid #cfced0; }
 .message-text table { display: block; overflow-x: auto; border-collapse: collapse; }
@@ -61,26 +64,37 @@ a[href]:is(:where([data-pointer]) :hover,:focus-visible) { color: #2058af; text-
 .stream-day {
   display: flex; align-items: center; gap: var(--space-detail); height: var(--space-section);
   box-sizing: content-box; padding-block: 6rem;
-  font: 400 13px/1.5 var(--stream-mono); color: var(--muted); user-select: none;
+  line-height: 1.5; color: var(--muted); user-select: none;
 }
 .stream-day::before, .stream-day::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
-/* Reserve both margins before hover so labels never reflow the row. */
+
+.history .index, .reader time, .history-row [data-start-time]::after {
+  color: var(--metadata-color); font-variant-numeric: tabular-nums; white-space: nowrap;
+  user-select: none;
+}
+.history a.index:is(:where([data-pointer]) :hover, :focus-visible) {
+  color: var(--metadata-color); text-decoration-color: rgb(17 17 17 / 24%);
+}
+/* Only include an index in a selection started on the index itself. */
+.history a.index:is(:active, :focus) { user-select: text; }
+
+/* The row spans the scroll surface. Inset its contents, not its hover target. */
 main { --gutter: 18px; }
+.history-row > .index { display: none; }
 @media (any-hover: hover) {
   main { --gutter: 82px; }
-  .editor-host [data-line] { position: relative; }
-  :where([data-pointer]) .editor-host [data-line]:hover::before,
-  :where([data-pointer]) .editor-host [data-start-time]:hover::after {
-    position: absolute; top: var(--stamp-inset, 0px); width: max-content;
-    pointer-events: none; user-select: none; white-space: nowrap; direction: ltr;
-    font: 400 13px/21px var(--stream-mono); font-variant-numeric: tabular-nums;
-    color: var(--metadata-color); letter-spacing: 0;
+  .history-row, .history-row [data-line] { position: relative; }
+  .history-row:has(> .action-block) { --stamp-inset: 14px; }
+  .history-row:has(> :is(.sent, .bubble-block)) { --stamp-inset: 16px; }
+  .history-row > .index, .history-row [data-start-time]::after {
+    position: absolute; top: var(--stamp-inset, 0px); width: max-content; pointer-events: none;
   }
-  :where([data-pointer]) .editor-host [data-line]:hover::before {
-    content: "[" attr(data-line) "]"; right: calc(100% + 16px);
+  .history-row > .index { display: block; right: calc(100% - var(--inset) + 16px); opacity: 0; }
+  :where([data-pointer]) .history-row:hover > .index, .history-row > .index:focus-visible {
+    opacity: 1; pointer-events: auto;
   }
-  :where([data-pointer]) .editor-host [data-start-time]:hover::after {
-    content: attr(data-start-time); left: calc(100% + var(--space-detail));
+  :where([data-pointer]) .history-row:hover [data-start-time]::after {
+    content: attr(data-start-time); left: calc(100% + var(--space-detail)); direction: ltr;
   }
 }
 
@@ -108,10 +122,8 @@ main { --gutter: 18px; }
   mask-image: linear-gradient(transparent, black 48px);
 }
 .history { height: auto; color: #30312e; font-weight: 440; outline: none; }
-.history-lines {
-  max-width: calc(640px + 2 * var(--gutter)); padding-inline: var(--gutter); margin-inline: auto;
-  padding-top: 80px;
-}
+.history-lines { --inset: max(var(--gutter), 50% - 320px); padding-top: 80px; }
+.reader .history-lines, .history-row, .stream-day { padding-inline: var(--inset); }
 .history .text-line { white-space: break-spaces; tab-size: 4; overflow-wrap: anywhere; min-height: calc(1lh + var(--space-related)); }
 @media (max-width: 768px) { .history-lines { padding-top: 48px; } }
 .composer[data-mode=message], .outgoing {
@@ -132,17 +144,13 @@ main { --gutter: 18px; }
 .reader :is(.entry, .pointer) + :is(.entry, .pointer) { margin-top: var(--space-related); }
 .reader .entry { position: relative; min-width: 0; }
 .reader .entry .text-line { min-height: 1lh; }
-.reader :is(.index, time) {
-  color: var(--metadata-color); font: 400 13px/21px var(--stream-mono);
-  font-variant-numeric: tabular-nums; letter-spacing: 0; user-select: none;
-}
 .reader time { display: inline-block; white-space: nowrap; margin-left: 12px; }
 .reader .message { --stamp-inset: 16px; }
-.reader .message .line-block { padding-bottom: 0; cursor: pointer; }
+.reader .message .line-block { padding-bottom: 0; }
 .reader .pointer { display: block; width: fit-content; }
 .reader a.compact {
   display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
-  color: #797a73; font: 400 13px/21px var(--stream-mono); letter-spacing: 0;
+  color: #797a73;
 }
 .reader a.compact span { color: var(--ink); }
 .reader .error :is(a.compact, a.compact span, pre) { color: #ae4032; }
@@ -163,7 +171,7 @@ main { --gutter: 18px; }
   .reader .entry[data-dated] time { margin-left: 12px; }
 }
 @media (any-hover: hover) and (width < 1060px) {
-  :where([data-pointer]) .editor-host [data-start-time*="|"]:hover::after {
+  :where([data-pointer]) .history-row:hover [data-start-time*="|"]::after {
     top: auto; bottom: 0; left: auto; right: min(0px, 50% - 12ch); line-height: 17px;
   }
 }

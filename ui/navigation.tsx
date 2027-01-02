@@ -1,11 +1,17 @@
 import { Fragment } from 'react'
 import { route } from './browse'
-import { agentAddress } from './stream'
+import { agentAddress, lineAddress } from './stream'
 
 export function link(target: string) {
   const local = route(target)
   if (local?.resource && agentAddress.test(local.address)) window.open('/' + target, '_blank', 'noopener')
   else if (/^https?:\/\//i.test(target)) window.open(target, '_blank', 'noopener,noreferrer')
+}
+
+export function ExperienceIndex({ address, index, current }: { address: string; index: number; current?: boolean }) {
+  const label = `[${index}]`
+  return current ? <span className="index">{label}</span>
+    : <a className="index" href={'/' + lineAddress(address, index)} target="_blank" rel="noopener" draggable={false}>{label}</a>
 }
 
 export function Breadcrumb({ address, resource }: { address: string; resource: string }) {

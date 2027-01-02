@@ -3,9 +3,10 @@ import type { AgentPage } from './browse'
 import { lineClock, useClock } from './line-clock'
 import { describe, lineAddress, parseReference, project } from './stream'
 import type { Experience, Settings } from './types'
+import { ExperienceIndex } from './navigation'
 import { followLink, MessageBubble } from './history'
 
-type ReaderContext = { address: string; settings: Settings; link: (target: string) => void }
+type ReaderContext = { address: string; settings: Settings }
 
 function actionArgs({ function: fn, args }: Experience['content']) {
   if (fn === 'react') return ''
@@ -22,7 +23,7 @@ function observation({ metadata, content }: Experience, address: string) {
   return [metadata.function, origin, result].filter(Boolean).join(' ')
 }
 
-const Entry = memo(function Entry({ row, address, expanded, settings, link, time }: ReaderContext & {
+const Entry = memo(function Entry({ row, address, expanded, settings, time }: ReaderContext & {
   row: Experience; expanded: boolean; time: string
 }) {
   const { index, type, metadata, content } = row
@@ -35,16 +36,11 @@ const Entry = memo(function Entry({ row, address, expanded, settings, link, time
     ? project([row], address, settings).lines[0] : undefined
   if (message) message.deliveries = undefined
   return <div data-line={index} data-dated={time.includes('|') || undefined} className={'entry ' + type + (error ? ' error' : message ? ' message' : '')}>
-    {message ? <a className="index" href={'/' + target} target="_blank" rel="noopener">[{index}]</a>
-      : <span className="index">[{index}]</span>}
+    <ExperienceIndex address={address} index={index} current={expanded}/>
     <time dateTime={metadata.timestamp}>{time}</time>
     {expanded ? <pre className="action-json">{JSON.stringify({ type, content: text, metadata }, null, 2)}</pre>
       : type === 'thought' ? <div className="text-line">{text}</div>
-      : message ? <div onClick={event => {
-          if (!followLink(event, link) && window.getSelection()?.isCollapsed) link(target)
-        }}>
-          <MessageBubble row={message} settings={settings}/>
-        </div>
+      : message ? <MessageBubble row={message} settings={settings}/>
       : <a className="compact" href={'/' + target} target="_blank" rel="noopener">
           {type === 'action'
             ? <><span>{fn || type}(</span>{metadata.redacted ? text : actionArgs(content)}<span>)</span></>
@@ -54,7 +50,7 @@ const Entry = memo(function Entry({ row, address, expanded, settings, link, time
 })
 
 export function Reader({ address, resource, page, older, host, settings, link }: ReaderContext & {
-  resource: string; page?: AgentPage; older?: () => Promise<void>; host?: Ref<HTMLElement>
+  link: (target: string) => void; resource: string; page?: AgentPage; older?: () => Promise<void>; host?: Ref<HTMLElement>
 }) {
   const now = useClock(page?.rows, page?.live)
   const stamp = (row: Experience) => lineClock({ createdAt: row.metadata.timestamp }, now).time
@@ -86,15 +82,15 @@ export function Reader({ address, resource, page, older, host, settings, link }:
   }, [page, older, segment])
 
   return <section className={'canvas reader history' + (segment ? ' segment' : '')} ref={host ?? liveHost}
-    aria-label={resource}>
+    aria-label={resource} onClick={event => followLink(event, link)}>
     {page && <div className="history-lines">
       {page.rows.map((row, i) => {
         if (typeof row === 'string') return <a key={i} className="pointer" href={'/' + address + '/pointers/' + row}
           target="_blank" rel="noopener">{row}</a>
-        return <Entry key={page.first === undefined ? i : row.index} settings={settings} link={link}
+        return <Entry key={page.first === undefined ? i : row.index} settings={settings}
           row={row} time={stamp(row)} address={address} expanded={expanded}/>
       })}
-      {page.live && <Entry settings={settings} link={link} row={page.live} time={stamp(page.live)} address={address} expanded={false}/>}
+      {page.live && <Entry settings={settings} row={page.live} time={stamp(page.live)} address={address} expanded={false}/>}
       {segment && <a className="full-stream" href={'/' + address + '/stream'}>view {address}’s {address === settings.viewer ? 'stream' : 'full stream'}</a>}
     </div>}
   </section>

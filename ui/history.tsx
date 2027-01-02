@@ -1,5 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react'
 import { linkSpans, messageLink, receivedMessage, sameLine } from './chat-format'
+import { ExperienceIndex } from './navigation'
 import { codeBlock } from './action-json'
 import { mediaType } from './assets.mjs'
 import { lineClock, useClock } from './line-clock'
@@ -98,14 +99,13 @@ export function MessageBubble({ row, settings, ...attrs }: { row: Line; settings
 
 export function followLink(event: MouseEvent, open: (target: string) => void) {
   const link = (event.target as Element).closest('a[href]')
-  if (!link) return false
+  if (!link) return
   if (link.matches('[target="_blank"]')) {
     if (!window.getSelection()?.isCollapsed) event.preventDefault()
   } else if (!link.matches('[href^="/@"], [download]')) {
     event.preventDefault()
     if (window.getSelection()?.isCollapsed) open(link.getAttribute('href')!)
   }
-  return true
 }
 
 const Row = memo(function Row({ row, actions, time }: { row: Line; actions: HistoryActions; time: string }) {
@@ -140,7 +140,7 @@ function historyKey(event: KeyboardEvent, actions: HistoryActions) {
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
   function row(node: Node) {
-    const line = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-line]')
+    const line = (node instanceof Element ? node : node.parentElement)?.closest('.history-row')?.querySelector<HTMLElement>('[data-line]')
     return line && event.currentTarget.contains(line) ? line : null
   }
   if (key === 'a') {
@@ -156,10 +156,9 @@ function historyKey(event: KeyboardEvent, actions: HistoryActions) {
     before.setEnd(range.endContainer, range.endOffset)
     let last = end
     if (end !== start && !before.toString()) {
-      while (last.previousElementSibling) {
-        last = last.previousElementSibling as HTMLElement
-        if (last.dataset.line) break
-      }
+      const previous = end.parentElement!.previousElementSibling
+      last = (previous?.matches('.stream-day') ? previous.previousElementSibling : previous)
+        ?.querySelector<HTMLElement>('[data-line]') ?? end
     }
     actions.copy(Number(start.dataset.line), Number(last.dataset.line))
   }
@@ -179,7 +178,10 @@ export const History = memo(function History({ host, rows, actions }: {
       if (day) previous = day
       return <Fragment key={row.id}>
         {divider && <div className="stream-day">{day}</div>}
-        <Row row={row} actions={actions} time={time}/>
+        <div className="history-row">
+          {actions.settings.viewer && <ExperienceIndex address={actions.settings.viewer} index={row.id}/>}
+          <Row row={row} actions={actions} time={time}/>
+        </div>
       </Fragment>
     })}</div>
   </div>

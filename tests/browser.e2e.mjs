@@ -290,13 +290,35 @@ test('browser writes, paginates, protects history and receives live messages thr
     await paste('not inserted')
     await expect(draft).toHaveText('hello pasted')
     await expect.poll(()=>page.evaluate(()=>getSelection().toString())).toContain('saved thought')
+    // Observe the native copy shortcut without overwriting the system clipboard.
+    async function checkCopy(expected) {
+      await page.evaluate(()=>{
+        window.selectionCopy = null
+        document.addEventListener('copy',e=>{
+          window.selectionCopy = getSelection().toString()
+          e.preventDefault()
+        },{once:true})
+      })
+      await page.keyboard.press('Meta+c')
+      await expect.poll(()=>page.evaluate(()=>window.selectionCopy)).toMatch(expected)
+    }
+    const savedNumber = savedThought.locator('..').locator('a.index')
+    await savedThought.hover()
+    const n = await savedNumber.boundingBox()
+    const count = context.pages().length
+    await page.mouse.move(n.x+1,n.y+10)
+    await page.mouse.down()
+    await page.mouse.move(n.x+n.width-1,n.y+10,{steps:8})
+    await page.mouse.up()
+    await checkCopy(`[${savedIndex}]`)
+    assert.equal(context.pages().length,count)
     const previous=await cm.locator('[data-line="'+(savedIndex-1)+'"]').boundingBox()
     const last=await savedThought.boundingBox()
     await page.mouse.move(previous.x+2,previous.y+8)
     await page.mouse.down()
     await page.mouse.move(last.x+120,last.y+8,{steps:6})
     await page.mouse.up()
-    await expect.poll(()=>page.evaluate(()=>getSelection().toString())).toMatch(/thought 55\s+saved thought/)
+    await checkCopy(/^thought 55\s+saved thought$/)
     await page.keyboard.press('Meta+Shift+c')
     await expect.poll(copied).toBe(me.address+'/stream['+(savedIndex-1)+'-'+savedIndex+']')
     for (const surface of [cm,writer]) {
@@ -393,28 +415,32 @@ test('browser writes, paginates, protects history and receives live messages thr
       const before = await row.boundingBox()
       await page.mouse.move(before.x+10,before.y+20)
       assert.deepEqual(await row.boundingBox(),before)
-      const {stamps, start, end, time} = await row.evaluate(el=>{
-        const area = el.closest('.cm-scroller, .canvas').getBoundingClientRect()
-        const start = area.left
-        const line = el.dataset.line
-        el.dataset.line = '18701'
-        const stamps = ['::before','::after'].map(pseudo=>{
-          const style = getComputedStyle(el,pseudo)
-          const left = el.getBoundingClientRect().left + parseFloat(style.left)
-          return {left,right:left+parseFloat(style.width),size:style.fontSize,color:style.color,
-            font:style.fontFamily,top:style.top,content:style.content,transform:style.transform}
-        })
-        el.dataset.line = line
-        return {stamps,start,end:area.right,time:el.dataset.startTime}
-      })
+      const index = row.locator('..').locator('.index')
+      const id = await row.getAttribute('data-line')
+      await expect(index).toHaveText(`[${id}]`)
+      await expect(index).toHaveAttribute('href',`/${me.address}/stream[${id}]`)
+      const n = await index.boundingBox()
+      assert(n.x >= 0 && n.x+n.width === before.x-16)
+      assert.equal(n.y,before.y+16)
+      const time = await row.getAttribute('data-start-time')
       assert.match(time,/^\d{2}:\d{2}:\d{2}$/)
-      assert(stamps[0].left >= start && stamps[0].right < before.x, 'index in left margin')
-      assert(stamps[1].left > before.x+before.width && stamps[1].right <= end, 'time in right margin')
-      for (const [i,{size,color,font,top,content,transform}] of stamps.entries()) {
-        assert.deepEqual([size,color,top,transform],['13px','rgba(17, 17, 17, 0.4)','16px','none'])
-        assert.equal(content,JSON.stringify(i ? time : '[18701]'))
-        assert.match(font,/Geist Mono/)
+      const stamp = await row.evaluate(el=>{
+        const style = getComputedStyle(el,'::after')
+        const left = el.getBoundingClientRect().left+parseFloat(style.left)
+        return [style.content,style.left,style.top,style.color,style.fontSize,style.fontWeight,style.letterSpacing,left+parseFloat(style.width)]
+      })
+      assert(stamp.pop() <= page.viewportSize().width)
+      assert.deepEqual(stamp,[JSON.stringify(time),`${before.width+8}px`,'16px','rgba(17, 17, 17, 0.4)','13px','380','-0.39px'])
+      for (const x of [page.viewportSize().width-10,10,before.x+10,before.x-8,n.x+n.width/2]) {
+        await page.mouse.move(x,n.y+10,{steps:4})
+        await expect(index).toHaveCSS('opacity','1')
       }
+      await expect(index).toHaveCSS('color','rgba(17, 17, 17, 0.4)')
+      await expect(index).toHaveCSS('text-decoration-color','rgba(17, 17, 17, 0.24)')
+      await expect(index).toHaveCSS('text-underline-offset','1.95px')
+      assert(await box.evaluate(el=>el.scrollWidth===el.clientWidth))
+      await page.mouse.move(0,0)
+      await expect(index).toHaveCSS('opacity','0')
     }
     await messageMetadata(incoming,incoming.locator('.block-frame'))
     await page.mouse.move(0,0)
@@ -574,6 +600,13 @@ test('browser writes, paginates, protects history and receives live messages thr
     const creationTab = await openTab(cm.locator('a.line-link').last())
     await expect(creationTab.locator('pre')).toContainText('natural')
     await creationTab.close()
+    const ownLine = cm.locator('[data-line]').last()
+    const ownID = Number(await ownLine.getAttribute('data-line'))
+    await ownLine.hover()
+    const ownRaw = await openTab(ownLine.locator('..').locator('a.index'))
+    await expect(ownRaw.locator('span.index')).toHaveText(`[${ownID}]`)
+    assert.deepEqual(JSON.parse(await ownRaw.locator('pre').textContent()),owner.stream.read(ownID))
+    await ownRaw.close()
     // A failure does not restore the draft or prevent delivery to the other tags.
     await draft.click()
     await page.keyboard.insertText('ask  later')
@@ -592,7 +625,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(cm.locator('.error')).toHaveCSS('font-size','15px')
     await expect(cm.locator('.error')).toHaveCSS('color','rgb(174, 64, 50)')
     await expect(cm.locator('.error a')).toHaveCount(0)
-    await expect(cm.locator('.sent:has(+ .error)')).toHaveCSS('padding-bottom',await cm.locator('.thought').last().evaluate(el=>getComputedStyle(el).paddingBottom))
+    await expect(cm.locator('.history-row:has(+ .history-row > .error) > .sent')).toHaveCSS('padding-bottom',await cm.locator('.thought').last().evaluate(el=>getComputedStyle(el).paddingBottom))
     await expect(draft).toHaveText('')
     const sharedLines=sent.filter({hasText:'ask @memory later @missing @π'})
     await expect(sharedLines).toHaveCount(3)
@@ -620,6 +653,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(sharedLines).toHaveCount(3)
     await expect(cm.locator('[data-receipt="failed"]')).toHaveCount(1)
     // Sent messages remain selectable, but typing cannot replace or resend one.
+    await page.evaluate(()=>document.fonts.ready)
     await placeDraft(610)
     await sharedLine.click({position:{x:8,y:8}})
     await atY(610)
@@ -1071,10 +1105,10 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(receiptRow.locator('span')).toHaveText('observed:')
     for (const compact of [listenRow,receiptRow,entry(rejected).locator('.compact'),entry(rejected+1).locator('.compact')]) {
       const failed = compact !== receiptRow && compact !== listenRow
-      await expect(compact).toHaveCSS('font-weight','400')
+      await expect(compact).toHaveCSS('font-weight','380')
       await expect(compact).toHaveCSS('color',failed?'rgb(174, 64, 50)':'rgb(121, 122, 115)')
       for (const part of await compact.locator('span').all()) {
-        await expect(part).toHaveCSS('font-weight','400')
+        await expect(part).toHaveCSS('font-weight','380')
         await expect(part).toHaveCSS('color',failed?'rgb(174, 64, 50)':'rgb(17, 17, 17)')
       }
     }
@@ -1087,6 +1121,8 @@ test('browser writes, paginates, protects history and receives live messages thr
         await expect(number).toBeVisible()
         await expect(stamp).toBeVisible()
         await expect(number).toHaveText(`[${id}]`)
+        await expect(number).toHaveAttribute('href',`/${reader.address}/stream[${id}]`)
+        await expect(number).toHaveAttribute('target','_blank')
         await expect(stamp).toHaveText(/^\d\d:\d\d:\d\d$/)
         const n = await number.boundingBox(), t = await stamp.boundingBox()
         const content = await row.locator('.outgoing,.block-frame,.compact').boundingBox()
@@ -1101,7 +1137,15 @@ test('browser writes, paginates, protects history and receives live messages thr
     }
     await page.mouse.move(0,0)
     for (const width of [1440,390,1080]) await readerLabels(page,width)
-    const raw = await openTab(blue)
+    const tabCount = context.pages().length
+    for (const bubble of [blue,gray]) {
+      await expect(bubble).not.toHaveCSS('cursor','pointer')
+      await bubble.click({position:{x:10,y:10}})
+    }
+    assert.equal(context.pages().length,tabCount)
+    const raw = await openTab(entry(outbound).locator('.index'))
+    await expect(raw.locator('span.index')).toHaveText(`[${outbound}]`)
+    await expect(raw.locator('a.index')).toHaveCount(0)
     assert.deepEqual(JSON.parse(await raw.locator('pre').textContent()),remote.stream.read(outbound))
     await raw.close()
     const embedded = await openTab(gray.locator('a:not(.message-author)'))
@@ -1118,6 +1162,12 @@ test('browser writes, paginates, protects history and receives live messages thr
     await tablet.goto(link.origin+'/'+reader.address+`/stream[${outbound}-${inbound}]`)
     assert(await tablet.evaluate(()=>matchMedia('(any-hover: none)').matches))
     await readerLabels(tablet,820)
+    await readerLabels(tablet,390)
+    const mobileIndex = tablet.locator(`[data-line="${inbound}"] a.index`)
+    const [mobileRaw] = await Promise.all([tablet.context().waitForEvent('page',{timeout:5000}),mobileIndex.tap()])
+    await expect(mobileRaw.locator('span.index')).toHaveText(`[${inbound}]`)
+    assert.deepEqual(JSON.parse(await mobileRaw.locator('pre').textContent()),remote.stream.read(inbound))
+    await mobileRaw.close()
     await tablet.close()
     await page.setViewportSize({width:1080,height:740})
     let refusals = 0
@@ -1418,6 +1468,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await touch.evaluate(()=>document.fonts.ready)
     await checkAddress(touch,me.address+'/stream')
     await layout(touch)
+    await expect(touch.locator('.history-row .index').last()).toBeHidden()
     assert((await touch.locator('.composer').boundingBox()).width >= 340)
     const latestY=(await touchDraft.boundingBox()).y
     await touch.keyboard.insertText('a private touch note')
