@@ -525,9 +525,9 @@ test('browser writes, paginates, protects history and receives live messages thr
     await box.evaluate(el=>{el.scrollTop=el.scrollHeight})
     await atY(restingY)
     const relay = cm.locator('.bubble-block.assistant').filter({hasText:'while reading'})
-    await expect(relay.locator('.message-text p')).toHaveText(['@π: @π', 'while reading'])
+    await expect(relay.locator('.message-text p')).toHaveText(['@π: @koopuluri/@π', 'while reading'])
     await expect(relay.locator('.message-author')).toHaveText('@π')
-    await expect(relay.locator('a.recipient-tag')).toHaveAttribute('href','/'+pi.address)
+    await expect(relay.locator('a:not(.message-author)')).toHaveCount(0)
     await box.evaluate(el=>{el.scrollTop=250})
     await expect(draft).not.toBeInViewport()
     await placeDraft(690)
@@ -1366,12 +1366,13 @@ test('browser writes, paginates, protects history and receives live messages thr
     // Markdown agent links preserve the full same-origin path, including Unicode.
     peer.act({function:'createSubagent',args:[artificial('builder')]})
     peer.act({function:'message',args:{to:me.address,message:
-      '[@builder](/@koopuluri/@π/@builder), [@base](/@koopuluri/@π/@base), [invalid](//example.org), [other](/api/config), ' +
+      'bare @builder, explicit [@builder](/@koopuluri/@π/@builder), [@base](/@koopuluri/@π/@base), [invalid](//example.org), [other](/api/config), ' +
       '[your profile](/@koopuluri), [my profile](/@koopuluri/@π), [my attention](/@koopuluri/@π/attention), ' +
       '[your stream](/@koopuluri/stream), [launch notes](/@koopuluri/stream[18495-18518]), ' +
       '[sample](/@koopuluri/stream[0-1]), [pointer](/@koopuluri/@π/pointers/notes), [invalid resource](/@koopuluri/api/config), [website](https://example.org/)'},reactToResult:false})
-    const linkedReply = cm.locator('.bubble-block.assistant').filter({hasText:'@builder, @base, invalid, other'}).last()
+    const linkedReply = cm.locator('.bubble-block.assistant').filter({hasText:'bare @builder, explicit @builder, @base, invalid, other'}).last()
     const builderLink = linkedReply.getByRole('link',{name:'@builder',exact:true})
+    await expect(builderLink).toHaveCount(1)
     await expect(builderLink).toHaveAttribute('href','/@koopuluri/@π/@builder')
     await expect(linkedReply.getByRole('link',{name:'@base',exact:true})).toHaveAttribute('href','/@koopuluri/@π/@base')
     const localLinks = {
