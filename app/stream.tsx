@@ -18,6 +18,7 @@ export default function Stream() {
   })
   const { address, resource } = route(path) ?? { address: '', resource: '' }
   const [page, setPage] = useState<AgentPage>()
+  const [profile, setProfile] = useState<'natural' | 'artificial'>()
   const [visiting, setVisiting] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLElement>(null)
@@ -113,10 +114,15 @@ export default function Stream() {
     async function start() {
       connection.current = api
       if (!agentAddress.test(address)) throw Error('invalid agent address')
-      const config = await api.open(path)
+      const { config, writing } = await api.open(path)
       if (!alive) return
       document.title = shortAddress(address, config.address) + ' · stream'
-      if (config.address !== path) {
+      if (!resource) {
+        const type = await api.profile(address)
+        if (alive) setProfile(type)
+        return
+      }
+      if (!writing) {
         setVisiting(true)
         setSettings(config.settings)
         await api.visit(address, resource, setPage, setOnline)
@@ -217,13 +223,23 @@ export default function Stream() {
 
   const parts = address.split('/')
   const label = (settings?.viewer ?? '') + '/@π ' + activity.state + (activity.error ? ' — ' + activity.error : '')
+  const breadcrumb = <nav className="address" aria-label="current address">{parts.map((name, i) =>
+    <Fragment key={i}>
+      {i > 0 && '/'}
+      {!resource && i === parts.length - 1 ? name : <a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a>}
+    </Fragment>
+  )}{resource && '/' + resource}</nav>
+  if (!resource) return <main>
+    {breadcrumb}
+    {profile && <div className="profile">
+      {profile === 'artificial' && <a href={'/' + address + '/attention'}>attention</a>}
+      <a href={'/' + address + '/stream'}>stream</a>
+    </div>}
+    {notice && <div className="opening">{notice}</div>}
+  </main>
+
   const navigation = <>
-    <nav className="address" aria-label="current address">{parts.map((name, i) =>
-      <Fragment key={i}>
-        {i > 0 && '/'}
-        {!resource && i === parts.length - 1 ? name : <a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a>}
-      </Fragment>
-    )}</nav>
+    {breadcrumb}
     <div className="pi-feed">
       {settings?.inbox && inboxCount > 0 && <button className="inbox" disabled={!online || collecting} aria-keyshortcuts="Meta+Shift+P"
         aria-label={'inbox · ' + inboxCount + ' pending'} title="collect inbox · ⌘⇧P"

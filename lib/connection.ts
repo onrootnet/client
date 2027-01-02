@@ -129,14 +129,21 @@ export class Connection {
     this.config = await this.request('config')
     const { address, settings } = this.config
     const { end } = await this.session()
-    if (viewing !== address) return this.config
+    if (viewing !== address + '/stream') return { config: this.config, writing: false }
     this.first = Math.max(0, end + 1 - settings.pageSize)
     const rows = await this.own(this.first, end, true)
     for (const entry of rows) this.entries.set(entry.index, entry)
     await this.restoreInbox(rows)
     this.cursor = end
     this.render()
-    return this.config
+    return { config: this.config, writing: true }
+  }
+
+  async profile(address: string): Promise<'natural' | 'artificial'> {
+    if (address === this.config.address) return 'natural'
+    const profile = await this.look(address)
+    if (profile.address !== address || !['natural', 'artificial'].includes(profile.type)) throw Error('invalid profile')
+    return profile.type
   }
 
   // Stop at the latest inbox notification or successfully collected batch.
@@ -322,8 +329,7 @@ export class Connection {
   }
 
   private range(address: string, first: number, end: number): Promise<Experience[]> {
-    const target = lineAddress(address, first, end)
-    return address === this.config.address ? this.own(first, end) : this.look(target)
+    return this.look(lineAddress(address, first, end))
   }
 
   older(address: string) {
@@ -339,17 +345,18 @@ export class Connection {
 
   async visit(address: string, resource: string, change: (data: AgentPage) => void, status: (online: boolean) => void) {
     this.visitor = change
-    const self = address === this.config.address
     const full = resource === 'stream'
     const read = (selector: string) => this.look(address + '/stream[' + selector + ']')
-    if (resource && !full) {
+    if (resource !== 'attention' && !full) {
       // A segment is one snapshot, including when the look itself appends
       // to the stream being viewed. Only the activity dot stays subscribed.
-      const result = await this.look(address + '/' + resource)
+      const result = await this.look(address + '/' + resource.replace(/, +/g, ','))
       const rows = resource.startsWith('pointers/') ? await selected(result, -1, read) : result
       change({ rows })
       return this.watch(status, {})
     }
+
+    if (address === this.config.address) throw Error('attention is only available for artificial agents')
 
     const refresh = async (latest?: number) => {
       // Bound the open tail before looking at attention. A concurrent
@@ -373,7 +380,7 @@ export class Connection {
       this.renderVisit()
     }
     return this.watch(status, {
-      event: self ? undefined : address + '/events/experience/end',
+      event: address + '/events/experience/end',
       refresh: latest => this.run(() => refresh(latest))
     })
   }
@@ -442,7 +449,7 @@ export class Connection {
               if (visit) {
                 this.cursor = activityCursor
                 this.live = undefined
-                await visit.refresh?.(visit.event ? undefined : activityCursor)
+                await visit.refresh?.()
               }
             }
             let end = Math.max(this.cursor, activityCursor)
@@ -468,7 +475,7 @@ export class Connection {
                 }
                 this.cursor = end
               }
-              if (!visit.event || latest >= 0) await visit.refresh?.(visit.event ? latest : end)
+              if (latest >= 0) await visit.refresh?.(latest)
             } else {
               if (end > this.cursor) await this.run(() => this.catchUp())
               if (initialized) {

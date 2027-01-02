@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { route } from '../lib/browse.ts'
 import { connect, defaults } from '../server.mjs'
 import { draftRanges, expandRanges, lineAddress, parseReference, plain, project, shortAddress, submission, tags } from '../lib/stream.ts'
 
@@ -11,6 +12,17 @@ const settings = defaults(owner)
 const action = (index, fn, args) => ({ index, type: 'action', content: { function: fn, args }, metadata: {} })
 const observation = (index, fn, source, content) => ({ index, type: 'observation', content, metadata: { function: fn, source } })
 const render = entries => project(entries, owner, settings)
+
+test('profiles have no resource and explicit routes preserve the decoded suffix', () => {
+  const address = owner + '/@π'
+  assert.deepEqual(route(address), {address, resource:''})
+  for (const resource of ['attention','stream','stream[0-1,  notes, 0]','stream[-1]','stream[-10:]','pointers/δ']) {
+    assert.deepEqual(route(address+'/'+resource), {address,resource})
+  }
+  for (const suffix of ['attention/stream','attention[0]','stream/attention','stream[]','pointers/']) {
+    assert.equal(route(address+'/'+suffix), undefined)
+  }
+})
 
 test('tags anywhere address the full thought once per distinct agent', () => {
   const text = 'i wonder what @π thinks, @memory? @koopuluri/@π and @π.\n(@other/@sub-agent)'

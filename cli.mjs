@@ -11,6 +11,7 @@ async function main() {
   const port = Number(values.port ?? 3000)
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('invalid port')
   const client = await connect(process.cwd())
+  const stream = '/' + client.address + '/stream'
   const dir = fileURLToPath(new URL('.', import.meta.url))
   process.chdir(dir)
   process.env.NEXT_TELEMETRY_DISABLED = '1'
@@ -24,7 +25,7 @@ async function main() {
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('X-Frame-Options', 'DENY')
     if (req.url === '/') {
-      res.writeHead(307, { location: encodeURI('/' + client.address), 'cache-control': 'no-store' }).end()
+      res.writeHead(307, { location: encodeURI(stream), 'cache-control': 'no-store' }).end()
       return
     }
     if (req.url.startsWith('/api/')) return client.handle(req, res)
@@ -38,7 +39,7 @@ async function main() {
   const app = next({ dev: true, webpack: true, dir, hostname, port: server.address().port, httpServer: server })
   await app.prepare()
   nextHandler = app.getRequestHandler()
-  console.log('\n  connected to ' + client.address + '\n  ' + origin + '/' + client.address + '\n')
+  console.log('\n  connected to ' + client.address + '\n  ' + origin + stream + '\n')
   async function stop() {
     server.close()
     server.closeAllConnections()

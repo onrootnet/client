@@ -57,7 +57,7 @@ const Entry = memo(function Entry({ row, address, expanded, settings, link }: Re
 export function Reader({ address, resource, page, older, settings, link }: ReaderContext & {
   resource: string; page: AgentPage; older: () => Promise<void>
 }) {
-  const segment = !!resource && resource !== 'stream'
+  const segment = resource !== 'attention' && resource !== 'stream'
   const expanded = /^stream\[-?\d+\]$/.test(resource)
   const host = useRef<HTMLElement>(null)
   const follow = useRef(!segment)
@@ -84,7 +84,7 @@ export function Reader({ address, resource, page, older, settings, link }: Reade
   }, [page, older, segment])
 
   return <section className={'canvas reader history' + (segment ? ' segment' : '')} ref={host}
-    aria-label={resource || 'attention'}>
+    aria-label={resource}>
     <div className="history-lines">
       {page.rows.map((row, i) => {
         if (typeof row === 'string') return <a key={i} className="pointer" href={'/' + address + '/pointers/' + row}
@@ -97,7 +97,7 @@ export function Reader({ address, resource, page, older, settings, link }: Reade
         </Fragment>
       })}
       {page.live && <Entry settings={settings} link={link} row={page.live} address={address} expanded={false}/>}
-      {segment && <a className="full-stream" href={'/' + address + '/stream'}>view {address}’s full stream</a>}
+      {segment && <a className="full-stream" href={'/' + address + '/stream'}>view {address}’s {address === settings.viewer ? 'stream' : 'full stream'}</a>}
     </div>
   </section>
 }

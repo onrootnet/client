@@ -3,7 +3,7 @@ import type { Experience } from './types'
 const pointer = String.raw`[\p{L}_][\p{L}\p{N}_-]*`
 const item = String.raw`(?:\d+(?:-\d+)?|${pointer})`
 export const segmentPattern = String.raw`stream\[(?:${item}(?:, *${item})*|-[1-9]\d*:?)\]`
-const resource = new RegExp(`^(?:stream|pointers/${pointer}|${segmentPattern})$`, 'u')
+const resource = new RegExp(`^(?:attention|stream|pointers/${pointer}|${segmentPattern})$`, 'u')
 
 export function route(path: string) {
   const parts = path.split('/')
@@ -11,7 +11,7 @@ export function route(path: string) {
   const address = split < 0 ? path : parts.slice(0, split).join('/')
   const suffix = split < 0 ? '' : parts.slice(split).join('/')
   if (split >= 0 && !resource.test(suffix)) return
-  return { address, resource: suffix.replace(/, +/g, ',') }
+  return { address, resource: suffix }
 }
 
 export type Selection = (number | string | [number, number | null])[]
