@@ -19,37 +19,13 @@ export function lineAddress(owner: string, first: number, last = first) {
 }
 
 // Leave powers, escaped carets and already expanded references alone.
-const shortcutStart = String.raw`(?<![^\s([{\x22'])`
-const shortcut = new RegExp(shortcutStart + String.raw`\^(\d*)(?![\p{L}\p{N}_^]|\s+\(` + streamPattern + '\\))', 'gu')
+export const shortcutStart = String.raw`(?<![^\s([{\x22'])`
 export const expandedPattern = shortcutStart + String.raw`(\^\d*) \((` + streamPattern + ')\\)'
-
-export function draftRanges(text: string, owner: string, lines: Line[], current: number, hasPrevious: boolean) {
-  const ranges = []
-  for (const match of text.matchAll(shortcut)) {
-    const count = match[1] === '' ? 1 : Number(match[1])
-    if (!Number.isSafeInteger(count)) continue
-    const start = lines.length - count
-    const first = lines[Math.max(0, start)]?.id ?? current
-    const target = start < 0 && hasPrevious ? null : lineAddress(owner, first, current)
-    ranges.push({ start: match.index, end: match.index + match[0].length, target })
-  }
-  return ranges
-}
-
-export function expandRanges(text: string, ranges: ReturnType<typeof draftRanges>) {
-  let result = '', from = 0
-  for (const { end, target } of ranges) {
-    if (!target) throw Error('stream history unavailable')
-    result += text.slice(from, end) + ' (' + target + ')'
-    from = end
-  }
-  return result + text.slice(from)
-}
 
 // Only standalone agent addresses are tags. Consume links as a whole so a
 // nested address, a URL query or a stream reference never shares a thought.
 const tagStart = String.raw`(?<![\p{L}\p{N}\p{M}_@/\\])`
-const tagPattern = new RegExp(/https?:\/\/[^\s<>"\x60]+/.source + '|' +
+export const tagPattern = new RegExp(/https?:\/\/[^\s<>"\x60]+/.source + '|' +
   tagStart + '(' + address.source + String.raw`|@(?=[ \u00a0]))(?![\p{L}\p{N}\p{M}_@/\-]|\.[\p{L}\p{N}])`, 'giu')
 
 // Short forms are relative to the signed-in agent, never the page being read.
@@ -68,12 +44,6 @@ function recipient(label: string, settings: Settings) {
   return label
 }
 
-export function defaultTag(settings: Settings) {
-  const { default: to, aliases } = settings.messaging
-  const name = Object.keys(aliases).find(key => aliases[key] === to)
-  return name ? '@' + name : shortAddress(to, settings.viewer)
-}
-
 export function tags(text: string, settings: Settings) {
   const result = []
   for (const match of text.matchAll(tagPattern)) {
@@ -83,18 +53,6 @@ export function tags(text: string, settings: Settings) {
     result.push({ start: match.index, end: match.index + label.length, label, to })
   }
   return result
-}
-
-export function expandDefault(text: string, settings: Settings) {
-  if (!/@[ \u00a0]/.test(text)) return text
-  return text.replace(tagPattern, (full, label) => label === '@' ? defaultTag(settings) : full)
-}
-
-export function submission(text: string, settings: Settings) {
-  if (!text.trim()) throw Error('empty thought')
-  const thought = expandDefault(text, settings)
-  const recipients = [...new Set(tags(thought, settings).map(tag => tag.to))]
-  return { thought, recipients }
 }
 
 export const soft = (text: string) => text.replace(/\r\n?|\n|\u2029/g, '\u2028')

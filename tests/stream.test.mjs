@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { route } from '../lib/browse.ts'
+import { route } from '../ui/browse.ts'
 import { connect, defaults } from '../server.mjs'
-import { draftRanges, expandRanges, lineAddress, parseReference, plain, project, shortAddress, submission, tags } from '../lib/stream.ts'
+import { draftRanges, expandRanges, submission } from '../lib/compose.ts'
+import { lineAddress, parseReference, plain, project, shortAddress, tags } from '../ui/stream.ts'
 
 const owner = '@koopuluri'
 const settings = defaults(owner)

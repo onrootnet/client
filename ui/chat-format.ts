@@ -63,6 +63,7 @@ export function messageBody(text: string, settings: Settings) {
     ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'del', 'a', 'ul', 'ol', 'li', 'pre', 'code', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'span', 'table', 'thead', 'tbody', 'th', 'tr', 'td'],
     ALLOWED_ATTR: ['href', 'start'], ALLOWED_URI_REGEXP: new RegExp('^(?:https?://|' + localPattern + '$)', 'iu'),
   });
+  if (!body) return document.createDocumentFragment();
   linkify(body, settings);
   for (const pre of body.querySelectorAll('pre')) {
     pre.replaceWith(messageCodeBlock(pre.textContent ?? ''));

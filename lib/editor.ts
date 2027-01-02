@@ -3,9 +3,10 @@ import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { protectLines } from './line-rules'
 import { selectCurrentLine } from './line-selection'
-import { linkSpans } from './chat-format'
-import { defaultTag, plain, shortAddress, soft, tags, type draftRanges } from './stream'
-import type { Settings } from './types'
+import { linkSpans } from '../ui/chat-format'
+import { defaultTag, type draftRanges } from './compose'
+import { plain, shortAddress, soft, tags } from '../ui/stream'
+import type { Settings } from '../ui/types'
 
 const refresh = StateEffect.define<void>()
 const remote = [Transaction.userEvent.of('stream.remote'), Transaction.addToHistory.of(false)]

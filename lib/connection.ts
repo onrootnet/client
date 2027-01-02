@@ -1,6 +1,9 @@
-import { selected, type AgentPage, type Selection } from './browse'
-import type { ClientConfig, Experience, Line } from './types'
-import { draftRanges, expandRanges, lineAddress, project } from './stream'
+import { selected, type AgentPage, type Selection } from '../ui/browse'
+import type { Experience, Line, Settings } from '../ui/types'
+import { draftRanges, expandRanges } from './compose'
+import { lineAddress, project } from '../ui/stream'
+
+type ClientConfig = { address: string; settings: Settings & { pageSize: number }; draft: string }
 
 const headers = { 'x-rootnet-client': '1' }
 

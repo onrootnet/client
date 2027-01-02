@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { lstat, mkdir, open, unlink } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { assetThought, mediaType, validName } from './lib/assets.mjs'
+import { assetThought, mediaType, validName } from './ui/assets.mjs'
 
 async function assetFolder(directory, create) {
   const stream = join(directory, 'stream')

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { saveAsset, serveAsset } from '../assets.mjs'
-import { assetName, assetThought } from '../lib/assets.mjs'
-import { project } from '../lib/stream.ts'
+import { assetName, assetThought } from '../ui/assets.mjs'
+import { project } from '../ui/stream.ts'
 import { defaults } from '../server.mjs'
 
 function fixture(t) {

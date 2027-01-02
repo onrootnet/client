@@ -1,10 +1,10 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react'
-import { linkSpans, messageLink, receivedMessage, sameLine } from '../lib/chat-format'
-import { codeBlock } from '../lib/action-json'
-import { mediaType } from '../lib/assets.mjs'
-import { lineClock } from '../lib/line-clock'
-import { plain, shortAddress, tags } from '../lib/stream'
-import type { Line, Settings } from '../lib/types'
+import { linkSpans, messageLink, receivedMessage, sameLine } from './chat-format'
+import { codeBlock } from './action-json'
+import { mediaType } from './assets.mjs'
+import { lineClock, useClock } from './line-clock'
+import { plain, shortAddress, tagPattern } from './stream'
+import type { Line, Settings } from './types'
 
 export type HistoryActions = {
   settings: Settings
@@ -29,7 +29,10 @@ function Asset({ name, actions }: { name: string; actions: HistoryActions }) {
       case 'audio': return <audio {...props} controls preload="metadata"/>
     }
   }
-  return <a href={url} download={name}>{name}{failed && !url && ' (unavailable)'}</a>
+  const external = url && new URL(url, location.href).origin !== location.origin
+  return <a href={url} download={name} target={external ? '_blank' : undefined} rel={external ? 'noopener noreferrer' : undefined}>
+    {name}{failed && (!url || external) && ' (unavailable)'}
+  </a>
 }
 
 function Message({ row, settings }: { row: Line; settings: Settings }) {
@@ -50,25 +53,32 @@ function Action({ text }: { text: string }) {
 
 function textLine(row: Line, settings: Settings) {
   const text = plain(row.text)
-  const spans = [...tags(text, settings), ...linkSpans(text)].sort((a, b) => a.start - b.start)
-  const parts = []
-  const link = (href: string) => row.kind === 'sent' ? messageLink(href) : { href }
-  const to = row.recipient
-  if (to && !spans.some(span => 'to' in span && span.to === to)) {
-    const receipt = row.deliveries?.[to]
-    parts.push(<a key="to" className="recipient-tag" {...link('/' + to)} data-receipt={receipt}
-      data-destination title={receipt ? to + ' · ' + receipt : to}>{shortAddress(to, settings.viewer)}</a>, ': ')
+  const to = row.kind === 'sent' ? row.recipient : undefined
+  const links = linkSpans(text)
+  // A saved message records its destination, not the sender’s alias table.
+  const recipients = []
+  if (to) {
+    for (const match of text.matchAll(tagPattern)) {
+      const label = match[1]
+      if (label && (label === to || to.endsWith('/' + label))) {
+        recipients.push({ start: match.index, end: match.index + label.length, label, to })
+      }
+    }
   }
+  const parts = []
+  function destination(target: string, label: string, key: string | number) {
+    const receipt = row.deliveries?.[target]
+    return <a key={key} {...messageLink('/' + target)} data-receipt={receipt} data-destination
+      title={receipt ? target + ' · ' + receipt : target}>{shortAddress(label, settings.viewer)}</a>
+  }
+  if (to && !recipients.length) parts.push(destination(to, to, 'to'), ': ')
   let end = 0
-  for (const span of spans) {
+  for (const span of [...links, ...recipients].sort((a, b) => a.start - b.start)) {
     parts.push(text.slice(end, span.start))
-    const label = shortAddress(span.label, settings.viewer)
-    if ('to' in span) {
-      const receipt = row.deliveries?.[span.to]
-      parts.push(<a key={span.start} className="recipient-tag" {...link('/' + span.to)} data-receipt={receipt}
-        data-destination={span.to === to || undefined} title={receipt ? span.to + ' · ' + receipt : span.to}>{label}</a>)
-    } else {
-      parts.push(<a key={span.start} className="line-link" {...link(span.href)}
+    if ('to' in span) parts.push(destination(span.to, span.label, span.start))
+    else {
+      const label = shortAddress(span.label, settings.viewer)
+      parts.push(<a key={span.start} className="line-link" {...messageLink(span.href)}
         title={label !== span.href ? span.href : undefined}>{label}</a>)
     }
     end = span.end
@@ -98,8 +108,8 @@ export function followLink(event: MouseEvent, open: (target: string) => void) {
   return true
 }
 
-const Row = memo(function Row({ row, actions }: { row: Line; actions: HistoryActions }) {
-  const attrs = { 'data-line': row.id, 'data-start-time': lineClock(row).time }
+const Row = memo(function Row({ row, actions, time }: { row: Line; actions: HistoryActions; time: string }) {
+  const attrs = { 'data-line': row.id, 'data-start-time': time }
   if (row.asset) return <section {...attrs} className="line-block asset-block">
     <Asset name={row.asset} actions={actions}/>
   </section>
@@ -108,7 +118,7 @@ const Row = memo(function Row({ row, actions }: { row: Line; actions: HistoryAct
   </section>
   if (row.kind === 'sent' || row.kind === 'received') return <MessageBubble {...attrs} row={row} settings={actions.settings}/>
   return <div {...attrs} className={'line-block text-line ' + row.kind}>{textLine(row, actions.settings)}</div>
-}, (a, b) => a.actions === b.actions && sameLine(a.row, b.row))
+}, (a, b) => a.time === b.time && a.actions === b.actions && sameLine(a.row, b.row))
 
 function select(first: Element, last: Element) {
   const range = document.createRange()
@@ -156,19 +166,20 @@ function historyKey(event: KeyboardEvent, actions: HistoryActions) {
 }
 
 export const History = memo(function History({ host, rows, actions }: {
-  host: Ref<HTMLDivElement>; rows: Line[]; actions?: HistoryActions
+  host?: Ref<HTMLDivElement>; rows: Line[]; actions?: HistoryActions
 }) {
+  const now = useClock(rows)
   let previous = ''
   return <div className="editor-host history" ref={host} tabIndex={0} role="region" aria-label="stream"
     onKeyDown={e => actions && historyKey(e, actions)}
     onClick={e => { if (actions) followLink(e, actions.link) }}>
     <div className="history-lines">{actions && rows.map(row => {
-      const { day } = lineClock(row)
+      const { day, time } = lineClock(row, now)
       const divider = day && day !== previous
       if (day) previous = day
       return <Fragment key={row.id}>
         {divider && <div className="stream-day">{day}</div>}
-        <Row row={row} actions={actions}/>
+        <Row row={row} actions={actions} time={time}/>
       </Fragment>
     })}</div>
   </div>

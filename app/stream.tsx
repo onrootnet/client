@@ -1,15 +1,17 @@
 'use client'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { History, type HistoryActions } from './history'
+import { Breadcrumb, Profile, link } from '../ui/navigation'
+import { History, type HistoryActions } from '../ui/history'
 import { canvas } from '../lib/canvas'
 import { draftStore } from '../lib/draft'
 import { Connection, type Activity } from '../lib/connection'
 import { makeEditor } from '../lib/editor'
-import { agentAddress, lineAddress, plain, soft, shortAddress, submission, type project } from '../lib/stream'
-import { Reader } from './agent-page'
-import { route, type AgentPage } from '../lib/browse'
-import type { Line, Settings } from '../lib/types'
+import { submission } from '../lib/compose'
+import { agentAddress, lineAddress, plain, soft, shortAddress, type project } from '../ui/stream'
+import { Reader } from '../ui/agent-page'
+import { route, type AgentPage } from '../ui/browse'
+import type { Line, Settings } from '../ui/types'
 
 export default function Stream() {
   const [path] = useState(() => {
@@ -37,12 +39,6 @@ export default function Stream() {
   const [notice, setNotice] = useState('')
   const [mode, setMode] = useState<'empty' | 'thought' | 'message'>('empty')
   const error = (cause: unknown) => setNotice(cause instanceof Error ? cause.message : String(cause))
-
-  const link = useCallback((target: string) => {
-    const local = route(target)
-    if (local?.resource && agentAddress.test(local.address)) window.open('/' + target, '_blank', 'noopener')
-    else if (/^https?:\/\//i.test(target)) window.open(target, '_blank', 'noopener,noreferrer')
-  }, [])
 
   useEffect(() => {
     let alive = true, loading = false
@@ -219,22 +215,13 @@ export default function Stream() {
       editor.current = null
       connection.current = null
     }
-  }, [address, resource, path, link])
+  }, [address, resource, path])
 
-  const parts = address.split('/')
   const label = (settings?.viewer ?? '') + '/@π ' + activity.state + (activity.error ? ' — ' + activity.error : '')
-  const breadcrumb = <nav className="address" aria-label="current address">{parts.map((name, i) =>
-    <Fragment key={i}>
-      {i > 0 && '/'}
-      {!resource && i === parts.length - 1 ? name : <a href={'/' + parts.slice(0, i + 1).join('/')}>{name}</a>}
-    </Fragment>
-  )}{resource && '/' + resource}</nav>
+  const breadcrumb = <Breadcrumb address={address} resource={resource}/>
   if (!resource) return <main>
     {breadcrumb}
-    {profile && <div className="profile">
-      {profile === 'artificial' && <a href={'/' + address + '/attention'}>attention</a>}
-      <a href={'/' + address + '/stream'}>stream</a>
-    </div>}
+    {profile && <Profile address={address} type={profile}/>}
     {notice && <div className="opening">{notice}</div>}
   </main>
 

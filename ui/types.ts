@@ -1,9 +1,8 @@
 export type Settings = {
   viewer?: string
   subagents?: string[]
-  pageSize: number
   messaging: { default: string; aliases: Record<string, string> }
-  inbox: { event: string; tool: string } | null
+  inbox?: { event: string; tool: string } | null
 }
 export type Experience = {
   index: number
@@ -24,4 +23,3 @@ export type Line = {
   asset?: string
   deliveries?: Record<string, 'saved' | 'delivered' | 'failed'>
 }
-export type ClientConfig = { address: string; settings: Settings; draft: string }
