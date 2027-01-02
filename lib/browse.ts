@@ -3,7 +3,8 @@ import type { Experience } from './types'
 const pointer = String.raw`[\p{L}_][\p{L}\p{N}_-]*`
 const item = String.raw`(?:\d+(?:-\d+)?|${pointer})`
 export const segmentPattern = String.raw`stream\[(?:${item}(?:, *${item})*|-[1-9]\d*:?)\]`
-const resource = new RegExp(`^(?:attention|stream|pointers/${pointer}|${segmentPattern})$`, 'u')
+export const resourcePattern = `(?:attention|stream|pointers/${pointer}|${segmentPattern})`
+const resource = new RegExp(`^${resourcePattern}$`, 'u')
 
 export function route(path: string) {
   const parts = path.split('/')

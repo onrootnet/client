@@ -1,3 +1,4 @@
+import { resourcePattern } from './browse';
 import { messageCodeBlock } from './action-json';
 import type { Line, Settings } from './types';
 import {address, agentAddress, plain, expandedPattern, shortAddress, streamPattern, tags} from './stream';
@@ -5,7 +6,7 @@ import {address, agentAddress, plain, expandedPattern, shortAddress, streamPatte
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 
-const localPattern = '(?:/' + address.source + '|' + streamPattern + ')';
+const localPattern = `(?:/${address.source}(?:/${resourcePattern})?|${streamPattern})`;
 const localLink = new RegExp('^' + localPattern + '$', 'u');
 const markdown = new Marked({ renderer: {
   // Marked percent-encodes brackets in URLs. Local references stay literal.

@@ -1339,12 +1339,30 @@ test('browser writes, paginates, protects history and receives live messages thr
     // Markdown agent links preserve the full same-origin path, including Unicode.
     peer.act({function:'createSubagent',args:[artificial('builder')]})
     peer.act({function:'message',args:{to:me.address,message:
-      '[@builder](/@koopuluri/@π/@builder), [@base](/@koopuluri/@π/@base), [invalid](//example.org), [other](/api/config)'},reactToResult:false})
+      '[@builder](/@koopuluri/@π/@builder), [@base](/@koopuluri/@π/@base), [invalid](//example.org), [other](/api/config), ' +
+      '[your profile](/@koopuluri), [my profile](/@koopuluri/@π), [my attention](/@koopuluri/@π/attention), ' +
+      '[your stream](/@koopuluri/stream), [launch notes](/@koopuluri/stream[18495-18518]), ' +
+      '[sample](/@koopuluri/stream[0-1]), [pointer](/@koopuluri/@π/pointers/notes), [invalid resource](/@koopuluri/api/config)'},reactToResult:false})
     const linkedReply = cm.locator('.bubble-block.assistant').filter({hasText:'@builder, @base, invalid, other'}).last()
     const builderLink = linkedReply.getByRole('link',{name:'@builder',exact:true})
     await expect(builderLink).toHaveAttribute('href','/@koopuluri/@π/@builder')
     await expect(linkedReply.getByRole('link',{name:'@base',exact:true})).toHaveAttribute('href','/@koopuluri/@π/@base')
-    await expect(linkedReply.locator('a[href]')).toHaveCount(3)
+    const localLinks = {
+      'your profile': me.address, 'my profile': pi.address, 'my attention': pi.address+'/attention',
+      'your stream': me.address+'/stream', 'launch notes': me.address+'/stream[18495-18518]',
+      sample: me.address+'/stream[0-1]', pointer: pi.address+'/pointers/notes'
+    }
+    const replyLink = name => linkedReply.getByRole('link',{name,exact:true})
+    for (const [name,path] of Object.entries(localLinks)) {
+      await expect(replyLink(name)).toHaveAttribute('href','/'+path)
+    }
+    await expect(linkedReply.locator('a[href]')).toHaveCount(3+Object.keys(localLinks).length)
+    for (const name of ['my attention','sample','your stream']) {
+      await Promise.all([page.waitForEvent('domcontentloaded'),replyLink(name).click()])
+      await checkAddress(page,localLinks[name])
+      if (name !== 'your stream') await page.goto(link.href)
+      await expect(writer).toBeVisible()
+    }
     await builderLink.click()
     await checkProfile('@koopuluri/@π/@builder',true)
     await page.goto(link.href)
