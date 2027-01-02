@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from 'react'
 import { linkSpans, receivedMessage, sameLine } from '../lib/chat-format'
 import { codeBlock } from '../lib/action-json'
 import { mediaType } from '../lib/assets.mjs'
@@ -56,7 +56,7 @@ function textLine(row: Line, settings: Settings) {
   if (to && !spans.some(span => 'to' in span && span.to === to)) {
     const receipt = row.deliveries?.[to]
     parts.push(<a key="to" className="recipient-tag" href={'/' + to} data-receipt={receipt}
-      title={to + ' · ' + receipt}>{shortAddress(to, settings.viewer)}</a>, ': ')
+      data-destination title={receipt ? to + ' · ' + receipt : to}>{shortAddress(to, settings.viewer)}</a>, ': ')
   }
   let end = 0
   for (const span of spans) {
@@ -65,7 +65,7 @@ function textLine(row: Line, settings: Settings) {
     if ('to' in span) {
       const receipt = row.deliveries?.[span.to]
       parts.push(<a key={span.start} className="recipient-tag" href={'/' + span.to} data-receipt={receipt}
-        title={receipt ? span.to + ' · ' + receipt : span.to}>{label}</a>)
+        data-destination={span.to === to || undefined} title={receipt ? span.to + ' · ' + receipt : span.to}>{label}</a>)
     } else {
       parts.push(<a key={span.start} className="line-link" href={span.href}
         title={label !== span.href ? span.href : undefined}>{label}</a>)
@@ -76,6 +76,25 @@ function textLine(row: Line, settings: Settings) {
   return parts
 }
 
+export function MessageBubble({ row, settings, ...attrs }: { row: Line; settings: Settings }) {
+  if (row.kind === 'sent') return <section {...attrs} className="line-block sent">
+    <div className="outgoing">{textLine(row, settings)}</div>
+  </section>
+  return <section {...attrs} className="line-block bubble-block assistant">
+    <Message row={row} settings={settings}/>
+  </section>
+}
+
+export function followLink(event: MouseEvent, open: (target: string) => void) {
+  const link = (event.target as Element).closest('a[href]')
+  if (!link) return false
+  if (!link.matches('.recipient-tag, .message-author, [download]')) {
+    event.preventDefault()
+    if (window.getSelection()?.isCollapsed) open(link.getAttribute('href')!)
+  }
+  return true
+}
+
 const Row = memo(function Row({ row, actions }: { row: Line; actions: HistoryActions }) {
   const attrs = { 'data-line': row.id, 'data-start-time': lineClock(row).time }
   if (row.asset) return <section {...attrs} className="line-block asset-block">
@@ -84,12 +103,7 @@ const Row = memo(function Row({ row, actions }: { row: Line; actions: HistoryAct
   if (row.kind === 'action') return <section {...attrs} className="line-block action-block">
     <Action text={row.text}/>
   </section>
-  if (row.kind === 'sent') return <section {...attrs} className="line-block sent">
-    <div className="outgoing">{textLine(row, actions.settings)}</div>
-  </section>
-  if (row.kind === 'received') return <section {...attrs} className="line-block bubble-block assistant">
-    <Message row={row} settings={actions.settings}/>
-  </section>
+  if (row.kind === 'sent' || row.kind === 'received') return <MessageBubble {...attrs} row={row} settings={actions.settings}/>
   return <div {...attrs} className={'line-block text-line ' + row.kind}>{textLine(row, actions.settings)}</div>
 }, (a, b) => a.actions === b.actions && sameLine(a.row, b.row))
 
@@ -144,12 +158,7 @@ export const History = memo(function History({ host, rows, actions }: {
   let previous = ''
   return <div className="editor-host history" ref={host} tabIndex={0} role="region" aria-label="stream"
     onKeyDown={e => actions && historyKey(e, actions)}
-    onClick={e => {
-      const link = (e.target as Element).closest('a[href]')
-      if (!link || link.matches('.recipient-tag, .message-author, [download]')) return
-      e.preventDefault()
-      if (window.getSelection()?.isCollapsed) actions?.link(link.getAttribute('href')!)
-    }}>
+    onClick={e => { if (actions) followLink(e, actions.link) }}>
     <div className="history-lines">{actions && rows.map(row => {
       const { day } = lineClock(row)
       const divider = day && day !== previous

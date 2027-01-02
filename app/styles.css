@@ -103,19 +103,19 @@ main { --gutter: 18px; }
 .editor-host .detail, .editor-host .error { color: #797a73; overflow-wrap: anywhere; }
 .editor-host .error { color: #ae4032; }
 /* Addresses stay recognizable inside both plain text and markdown. */
-.editor-host :is(a.recipient-tag, .message-author) {
+:is(.editor-host, .reader) :is(a.recipient-tag, .message-author) {
   font-weight: 480; text-decoration: none;
   transition: color 120ms ease, font-weight 120ms ease;
 }
-.editor-host a.recipient-tag { color: var(--user-ink); }
-.editor-host .message-text .message-author { color: var(--ink); }
-.editor-host :is(a.recipient-tag, a.message-author):is(:hover, :focus-visible) {
+:is(.editor-host, .reader) a.recipient-tag { color: var(--user-ink); }
+:is(.editor-host, .reader) .message-text .message-author { color: var(--ink); }
+:is(.editor-host, .reader) :is(a.recipient-tag, a.message-author):is(:hover, :focus-visible) {
   font-weight: 540; cursor: pointer; text-decoration: none;
 }
-.editor-host a.recipient-tag:is(:hover, :focus-visible) { color: #036091; }
-.editor-host .message-text a.message-author:is(:hover, :focus-visible) { color: #484848; }
+:is(.editor-host, .reader) a.recipient-tag:is(:hover, :focus-visible) { color: #036091; }
+:is(.editor-host, .reader) .message-text a.message-author:is(:hover, :focus-visible) { color: #484848; }
 @media (prefers-reduced-motion: reduce) {
-  .editor-host :is(a.recipient-tag, .message-author) { transition: none; }
+  :is(.editor-host, .reader) :is(a.recipient-tag, .message-author) { transition: none; }
 }
 /* History and draft share one scroll surface. */
 .canvas {
@@ -144,8 +144,8 @@ main { --gutter: 18px; }
   background: #eff6ff; color: #205183;
 }
 .outgoing { white-space: break-spaces; tab-size: 4; overflow-wrap: anywhere; }
-.outgoing a.recipient-tag[data-receipt] { font-weight: 620; }
-.outgoing a.recipient-tag:not([data-receipt]) { color: inherit; }
+.outgoing a.recipient-tag[data-destination] { font-weight: 620; }
+.outgoing a.recipient-tag:not([data-destination]) { color: inherit; }
 .writer { height: auto; font-weight: 440; }
 .composer[data-mode=message] .writer { margin-inline-end: 44px; --user-ink: #125da6; }
 .writer > .cm-editor { height: auto; }
@@ -200,22 +200,22 @@ main { --gutter: 18px; }
   font-variant-numeric: tabular-nums; letter-spacing: 0; user-select: none;
 }
 .reader time { margin-left: 12px; }
-.reader:not(.segment) :is(.index, time) { display: none; }
+.reader .message { --stamp-inset: 16px; }
+.reader .message .line-block { padding-bottom: 0; cursor: pointer; }
 .reader .pointer { display: block; width: fit-content; }
 .reader a.compact {
   display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
   color: #797a73; font: 400 13px/21px var(--stream-mono); letter-spacing: 0;
 }
-.reader a.compact strong { color: #41423f; font-weight: 550; }
-.reader .error :is(.compact, strong, pre) { color: #ae4032; }
+.reader a.compact span { color: var(--ink); }
+.reader .error :is(a.compact, a.compact span, pre) { color: #ae4032; }
 .reader .gap { text-align: center; padding-block: 2.5rem; color: var(--muted); }
 .reader a.full-stream { display: block; width: fit-content; margin: 2.5rem auto 0; color: #797a73; }
 .reader a.full-stream:hover { color: var(--ink); }
 @media (min-width: 820px) {
-  .reader :is(.index, time) { position: absolute; top: 0; width: max-content; pointer-events: none; }
+  .reader { --gutter: 90px; }
+  .reader :is(.index, time) { position: absolute; top: var(--stamp-inset, 0px); width: max-content; }
   .reader .index { right: calc(100% + 16px); }
   .reader time { left: calc(100% + var(--space-detail)); margin: 0; }
-  :where([data-pointer]) .reader .entry:hover :is(.index, time),
-  .reader .entry:focus-within :is(.index, time) { display: block; }
 }
 @media (max-width: 819px) { .reader { --gutter: 18px; } }

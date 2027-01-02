@@ -236,7 +236,7 @@ export default function Stream() {
   </>
   if (visiting) return <main>
     {navigation}
-    {page && settings ? <Reader page={page} resource={resource} address={address}
+    {page && settings ? <Reader settings={settings} link={link} page={page} resource={resource} address={address}
       older={() => connection.current!.older(address).catch(error)} /> :
       <div className="opening">{notice || (online ? 'opening stream…' : 'offline')}</div>}
     {page && (notice || !online) && <div className="notice" role="status">{notice || 'offline'}</div>}

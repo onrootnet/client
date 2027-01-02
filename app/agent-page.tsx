@@ -1,30 +1,44 @@
 import { Fragment, memo, useLayoutEffect, useRef } from 'react'
 import type { AgentPage } from '../lib/browse'
 import { lineClock } from '../lib/line-clock'
-import { describe, lineAddress } from '../lib/stream'
-import type { Experience } from '../lib/types'
+import { describe, lineAddress, project } from '../lib/stream'
+import type { Experience, Settings } from '../lib/types'
+import { followLink, MessageBubble } from './history'
 
-const Entry = memo(function Entry({ row, address, expanded }: {
-  row: Experience; address: string; expanded: boolean
+type ReaderContext = { address: string; settings: Settings; link: (target: string) => void }
+
+const Entry = memo(function Entry({ row, address, expanded, settings, link }: ReaderContext & {
+  row: Experience; expanded: boolean
 }) {
   const { index, type, metadata, content } = row
   const error = metadata.failed || metadata.rejected
   const fn = type === 'action' ? content?.function : metadata.function
   const { time } = lineClock({ createdAt: metadata.timestamp })
   const text = metadata.redacted ? '[redacted]' : content
-  return <div data-line={index} className={'entry ' + type + (error ? ' error' : '')}>
-    <span className="index">[{index}]</span>
+  const target = lineAddress(address, index)
+  // Project only this message: a selection may omit or repeat its receipt.
+  const message = !expanded && !error && !metadata.redacted && fn === 'message'
+    ? project([row], address, settings).lines[0] : undefined
+  if (message) message.deliveries = undefined
+  return <div data-line={index} className={'entry ' + type + (error ? ' error' : message ? ' message' : '')}>
+    {message ? <a className="index" href={'/' + target} target="_blank" rel="noopener">[{index}]</a>
+      : <span className="index">[{index}]</span>}
     <time dateTime={metadata.timestamp}>{time}</time>
     {expanded ? <pre className="action-json">{JSON.stringify({ type, content: text, metadata }, null, 2)}</pre>
       : type === 'thought' ? <div className="text-line">{text}</div>
-      : <a className="compact" href={'/' + lineAddress(address, index)} target="_blank" rel="noopener">
-          <strong>{fn || type}</strong> {describe(type === 'action' && !metadata.redacted ? content.args : text).slice(0, 1024)}
+      : message ? <div onClick={event => {
+          if (!followLink(event, link) && window.getSelection()?.isCollapsed) link(target)
+        }}>
+          <MessageBubble row={message} settings={settings}/>
+        </div>
+      : <a className="compact" href={'/' + target} target="_blank" rel="noopener">
+          <span>{fn || type}</span> {describe(type === 'action' && !metadata.redacted ? content.args : text).slice(0, 1024)}
         </a>}
   </div>
 })
 
-export function Reader({ address, resource, page, older }: {
-  address: string; resource: string; page: AgentPage; older: () => Promise<void>
+export function Reader({ address, resource, page, older, settings, link }: ReaderContext & {
+  resource: string; page: AgentPage; older: () => Promise<void>
 }) {
   const segment = !!resource && resource !== 'stream'
   const expanded = /^stream\[-?\d+\]$/.test(resource)
@@ -62,10 +76,10 @@ export function Reader({ address, resource, page, older }: {
         const gap = segment && prior && typeof prior !== 'string' && prior.index + 1 !== row.index
         return <Fragment key={page.first === undefined ? i : row.index}>
           {gap && <div className="gap">...</div>}
-          <Entry row={row} address={address} expanded={expanded}/>
+          <Entry settings={settings} link={link} row={row} address={address} expanded={expanded}/>
         </Fragment>
       })}
-      {page.live && <Entry row={page.live} address={address} expanded={false}/>}
+      {page.live && <Entry settings={settings} link={link} row={page.live} address={address} expanded={false}/>}
       {segment && <a className="full-stream" href={'/' + address + '/stream'}>view {address}’s full stream</a>}
     </div>
   </section>

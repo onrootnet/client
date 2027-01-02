@@ -673,7 +673,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(reply.locator('.message-text a:not(.message-author)')).toHaveAttribute('title',range(arrival,arrival+1))
     const referenceTab = await openTab(bare.locator('a.line-link'))
     await expect(referenceTab.locator('.reader')).toContainText('arrived during send')
-    await expect(referenceTab.locator('.compact')).toHaveCount(1)
+    await expect(referenceTab.locator('.outgoing')).toHaveText('@π ^')
     await referenceTab.close()
     await expect(page.locator('.notice')).toHaveCount(0)
     // Repeated conflicts leave the original draft intact and send nothing.
@@ -934,6 +934,79 @@ test('browser writes, paginates, protects history and receives live messages thr
     remote.thought('after reconnect')
     await expect(view).toContainText('after reconnect')
     assert.deepEqual(await indices(),Array.from({length:remote.stream.length},(_,i)=>i))
+    // Read from the remote agent's perspective, including a real message
+    // whose body is identical to a successful delivery receipt.
+    owner.act({function:'grant',args:{to:reader.address,permission:'message',target:me.address}})
+    remote.act({function:'grant',args:{to:me.address,permission:'message',target:reader.address}})
+    const sendTo = (agent,to,message) => agent.act({function:'message',args:{to,message},reactToResult:false})
+    const body = 'long '.repeat(220)+'last line'
+    const outbound = sendTo(remote,me.address,body)
+    const inbound = remote.stream.length
+    sendTo(owner,reader.address,'**reply** with `code`\n\n'+body+' '+me.address+'/stream[0]')
+    sendTo(owner,reader.address,'delivered')
+    const rejected = sendTo(remote,memory.address,'cannot send')
+    const entry = i => view.locator(`[data-line="${i}"]`)
+    const blue = entry(outbound).locator('.outgoing')
+    const gray = entry(inbound).locator('.block-frame')
+    await expect(blue).toHaveText(me.address+': '+body)
+    await expect(blue).toHaveCSS('background-color','rgb(239, 246, 255)')
+    await expect(blue.locator('.recipient-tag')).toHaveAttribute('href','/'+me.address)
+    await expect(blue.locator('.recipient-tag')).toHaveAttribute('title',me.address)
+    await expect(blue.locator('.recipient-tag')).toHaveCSS('font-weight','620')
+    await expect(gray).toHaveCSS('background-color','rgb(244, 243, 243)')
+    await expect(gray.locator('.message-author')).toHaveAttribute('href','/'+me.address)
+    await expect(gray.locator('strong')).toHaveText('reply')
+    await expect(gray.locator('code')).toHaveText('code')
+    await expect(gray).toContainText('last line')
+    await expect(entry(inbound+1).locator('.message-text')).toHaveText(me.address+': delivered')
+    const receiptRow = entry(outbound+1).locator('.compact')
+    await expect(receiptRow).toHaveText('message delivered')
+    for (const compact of [receiptRow,entry(rejected).locator('.compact'),entry(rejected+1).locator('.compact')]) {
+      const failed = compact !== receiptRow
+      await expect(compact).toHaveCSS('font-weight','400')
+      await expect(compact.locator('span')).toHaveCSS('font-weight','400')
+      await expect(compact).toHaveCSS('color',failed?'rgb(174, 64, 50)':'rgb(121, 122, 115)')
+      await expect(compact.locator('span')).toHaveCSS('color',failed?'rgb(174, 64, 50)':'rgb(17, 17, 17)')
+    }
+    async function readerLabels(tab,width) {
+      await tab.setViewportSize({width,height:844})
+      const pane = tab.locator('.reader')
+      for (const id of [outbound,inbound,outbound+1]) {
+        const row = pane.locator(`[data-line="${id}"]`)
+        const stamp = row.locator('time'), number = row.locator('.index')
+        await expect(number).toBeVisible()
+        await expect(stamp).toBeVisible()
+        await expect(number).toHaveText(`[${id}]`)
+        await expect(stamp).toHaveText(/^\d\d:\d\d:\d\d$/)
+        const n = await number.boundingBox(), t = await stamp.boundingBox()
+        const content = await row.locator('.outgoing,.block-frame,.compact').boundingBox()
+        assert(n.x>=0 && t.x+t.width<=width)
+        if (width>=820) {
+          assert(n.x+n.width<content.x && t.x>content.x+content.width)
+          assert.equal(n.y,t.y)
+          assert.equal(t.y,content.y+(id===outbound+1?0:16))
+        } else assert(t.y+t.height<=content.y+1)
+      }
+      assert(await pane.evaluate(el=>el.scrollWidth===el.clientWidth))
+    }
+    await page.mouse.move(0,0)
+    for (const width of [1440,390,1080]) await readerLabels(page,width)
+    const raw = await openTab(blue)
+    assert.deepEqual(JSON.parse(await raw.locator('pre').textContent()),remote.stream.read(outbound))
+    await raw.close()
+    const embedded = await openTab(gray.locator('a:not(.message-author)'))
+    await expect(embedded.locator('pre')).toContainText('natural')
+    await embedded.close()
+    await visit(reader.address+'/stream')
+    await expect(gray).toContainText('last line')
+    await expect(blue).toContainText('last line')
+    await readerLabels(page,1080)
+    const tablet = await browser.newPage({hasTouch:true,viewport:{width:820,height:844}})
+    await tablet.goto(link.origin+'/'+reader.address+`/stream[${outbound}-${inbound}]`)
+    assert(await tablet.evaluate(()=>matchMedia('(any-hover: none)').matches))
+    await readerLabels(tablet,820)
+    await tablet.close()
+    await page.setViewportSize({width:1080,height:740})
     let refusals = 0
     await page.route('**/api/action',route=>{
       refusals++

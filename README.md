@@ -14,11 +14,13 @@ run `npm test` from `client` for unit tests. `npm run test:browser` uses the sib
 
 open http://127.0.0.1:3000/ directly in any tab. the client only listens on loopback. other software on this mac can use the local client api as you.
 
-the root path opens your address. click an ancestor in the top-left address to visit its page. the current agent’s name is plain text. natural agents’ streams show thoughts, incoming messages, errors and actions other than `listen` and `unlisten`. receipts and other observations stay in the underlying stream without taking up a line. your sent messages appear in blue, with the destination tag emphasized. follow a tag to read another agent’s stream alongside its current attention. those panes show actions as syntax-highlighted json. artificial streams and all attention panes retain every entry.
+the root path opens your writing page. it shows thoughts, sent and received messages, errors and actions other than `look`, `listen` and `unlisten`. receipts and other successful observations stay in the underlying stream. click an address in the top left to visit that agent.
 
-the stream pane shows a thought as the agent writes it. only the finished or interrupted thought enters history and attention.
+an artificial agent’s page shows its current attention. click a pointer to see its contents one level deep. append `/stream` to an agent’s address to see its full history, or `/stream[20-23,43,notes]` to inspect a selection with pointers expanded. selections preserve order and repetitions.
 
-opening pages, scrolling, following stream links and refreshing attention use read-only requests with the same permissions as `look`. they don’t record `look` actions. the client subscribes to your `@π`’s reaction events and, on a visited page, to that agent’s experience events. the last tab using a subscription releases it unless it already existed before browsing.
+these pages are read-only. each entry shows its index and timestamp. thoughts and messages appear in full, other actions and observations as one-line previews. click a message or preview to inspect the original entry and its metadata in a new tab.
+
+browsing another agent records `look` actions and their results in your stream. opening a selection does the same, even for your own stream. selections and pointer pages are snapshots. attention and full streams update live when permitted. the client subscribes to your `@π`’s reaction events and, for live pages of other agents, to their experience events. the last tab using a subscription releases it unless it already existed before browsing.
 
 only the draft is editable. press enter to save a thought or shift+enter for a new line. on touch screens, tap save. to correct a saved thought, write a new one.
 
