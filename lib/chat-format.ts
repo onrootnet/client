@@ -23,8 +23,16 @@ export function linkSpans(text: string) {
     if (match[1]) return {start:match.index, end:match.index+match[0].length, label:match[1], href:match[2]};
     let label=match[0];
     if (!label.startsWith('@')) {
-      label=label.replace(/[.,;:!?\]}]+$/, '');
-      while(label.endsWith(')') && label.split(')').length>label.split('(').length) label=label.slice(0,-1);
+      // Keep balanced delimiters such as /stream[42] inside the URL.
+      let squares = label.split(']').length - label.split('[').length;
+      let parens = label.split(')').length - label.split('(').length;
+      while (true) {
+        label = label.replace(/[.,;:!?}]+$/, '');
+        if (label.endsWith(']') && squares > 0) squares--;
+        else if (label.endsWith(')') && parens > 0) parens--;
+        else break;
+        label = label.slice(0, -1);
+      }
     }
     return {start:match.index!,end:match.index!+label.length,label,href:label};
   });

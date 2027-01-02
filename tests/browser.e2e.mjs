@@ -820,6 +820,7 @@ test('browser writes, paginates, protects history and receives live messages thr
     const snapshot = JSON.parse(await detailTab.locator('pre').textContent())
     assert.deepEqual(snapshot,peer.stream.read(unchanged-1))
     await expect(detailTab.locator('.address a').last()).toHaveAttribute('href','/'+pi.address)
+    const copiedURL = detailTab.url()
     await detailTab.close()
     peer.thought('new thought')
     await expect(view).toContainText('new thought')
@@ -1237,6 +1238,27 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(writer).toBeVisible()
     assert.equal(await tabDraft(),null)
     await expect(page.locator('.notice')).toHaveCount(0)
+    // Paste the browser URL of π’s detail tab, or its human-readable form.
+    const literalURL = link.origin+'/'+pi.address+`/stream[${unchanged-1}]`
+    assert.equal(copiedURL,literalURL.replace('π','%CF%80'))
+    for (const url of [literalURL,copiedURL,copiedURL.replace('[','%5B').replace(']','%5D')]) {
+      await writer.focus()
+      await paste(url)
+      await expect(draft).toHaveText(url)
+      await expect(draft.locator('a.line-link')).toHaveAttribute('href',url)
+      await page.keyboard.press('Enter')
+      const savedURL = cm.locator('.thought').last().locator('a.line-link')
+      await expect(savedURL).toHaveAttribute('href',url)
+      const reopened = await openTab(savedURL)
+      assert.equal(reopened.url(),new URL(url).href)
+      assert.deepEqual(JSON.parse(await reopened.locator('pre').textContent()),snapshot)
+      await reopened.close()
+    }
+    await writer.focus()
+    await paste(`see [(${copiedURL})].`)
+    await expect(draft.locator('a.line-link')).toHaveAttribute('href',copiedURL)
+    await page.keyboard.press('Meta+a')
+    await page.keyboard.press('Backspace')
     // Markdown agent links preserve the full same-origin path, including Unicode.
     peer.act({function:'createSubagent',args:[artificial('builder')]})
     peer.act({function:'message',args:{to:me.address,message:
