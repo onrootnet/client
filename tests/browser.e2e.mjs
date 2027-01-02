@@ -838,7 +838,9 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(other.locator('.activity')).toHaveAttribute('title',pi.address+' active')
     commit.resolve()
     await expect(dot).toHaveAttribute('title',pi.address+' idle')
-    await expect(otherStream.locator('.compact').last()).toContainText('react')
+    await expect(otherStream.locator(`[data-line="${next-1}"] .compact`)).toHaveText('react()')
+    await expect(otherStream.locator(`[data-line="${next+1}"] .compact`)).toHaveText(
+      `observed: react [${next-1}] ${JSON.stringify(peer.stream.read(next+1).content)}`)
     for (const pane of [view,otherStream]) {
       await expect(pane.locator('.thought').filter({hasText:'checking the logs'})).toHaveCount(1)
     }
@@ -935,6 +937,16 @@ test('browser writes, paginates, protects history and receives live messages thr
     remote.thought('after reconnect')
     await expect(view).toContainText('after reconnect')
     assert.deepEqual(await indices(),Array.from({length:remote.stream.length},(_,i)=>i))
+    const entry = i => view.locator(`[data-line="${i}"]`)
+    const alarm = remote.act({function:'listen',args:{event:'@time/events/1',interrupt:false}})
+    const listenRow = entry(alarm).locator('.compact')
+    await expect(listenRow).toHaveText('listen(@time/events/1)')
+    await expect(listenRow.locator('span')).toHaveText(['listen(',')'])
+    await expect(entry(alarm+1).locator('.compact')).toHaveText('observed: emit @time/events/1')
+    const emitted = remote.experience({type:'observation',content:{count:3},metadata:{
+      timestamp:new Date().toISOString(),function:'emit',event:inboxConfig.event,source:me.address+'/stream[5]'
+    }},'passive')
+    await expect(entry(emitted).locator('.compact')).toHaveText(`observed: emit ${inboxConfig.event} {"count":3}`)
     // Read from the remote agent's perspective, including a real message
     // whose body is identical to a successful delivery receipt.
     owner.act({function:'grant',args:{to:reader.address,permission:'message',target:me.address}})
@@ -946,7 +958,6 @@ test('browser writes, paginates, protects history and receives live messages thr
     sendTo(owner,reader.address,'**reply** with `code`\n\n'+body+' '+me.address+'/stream[0]')
     sendTo(owner,reader.address,'delivered')
     const rejected = sendTo(remote,memory.address,'cannot send')
-    const entry = i => view.locator(`[data-line="${i}"]`)
     const blue = entry(outbound).locator('.outgoing')
     const gray = entry(inbound).locator('.block-frame')
     await expect(blue).toHaveText(me.address+': '+body)
@@ -961,13 +972,16 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(gray).toContainText('last line')
     await expect(entry(inbound+1).locator('.message-text')).toHaveText(me.address+': delivered')
     const receiptRow = entry(outbound+1).locator('.compact')
-    await expect(receiptRow).toHaveText('message delivered')
-    for (const compact of [receiptRow,entry(rejected).locator('.compact'),entry(rejected+1).locator('.compact')]) {
-      const failed = compact !== receiptRow
+    await expect(receiptRow).toHaveText(`observed: message [${outbound}] delivered`)
+    await expect(receiptRow.locator('span')).toHaveText('observed:')
+    for (const compact of [listenRow,receiptRow,entry(rejected).locator('.compact'),entry(rejected+1).locator('.compact')]) {
+      const failed = compact !== receiptRow && compact !== listenRow
       await expect(compact).toHaveCSS('font-weight','400')
-      await expect(compact.locator('span')).toHaveCSS('font-weight','400')
       await expect(compact).toHaveCSS('color',failed?'rgb(174, 64, 50)':'rgb(121, 122, 115)')
-      await expect(compact.locator('span')).toHaveCSS('color',failed?'rgb(174, 64, 50)':'rgb(17, 17, 17)')
+      for (const part of await compact.locator('span').all()) {
+        await expect(part).toHaveCSS('font-weight','400')
+        await expect(part).toHaveCSS('color',failed?'rgb(174, 64, 50)':'rgb(17, 17, 17)')
+      }
     }
     async function readerLabels(tab,width) {
       await tab.setViewportSize({width,height:844})

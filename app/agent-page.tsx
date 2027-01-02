@@ -1,11 +1,26 @@
 import { Fragment, memo, useLayoutEffect, useRef } from 'react'
 import type { AgentPage } from '../lib/browse'
 import { lineClock } from '../lib/line-clock'
-import { describe, lineAddress, project } from '../lib/stream'
+import { describe, lineAddress, parseReference, project } from '../lib/stream'
 import type { Experience, Settings } from '../lib/types'
 import { followLink, MessageBubble } from './history'
 
 type ReaderContext = { address: string; settings: Settings; link: (target: string) => void }
+
+function actionArgs({ function: fn, args }: Experience['content']) {
+  if (fn === 'react') return ''
+  if (fn === 'listen') return args.event
+  return describe(args).slice(0, 1024)
+}
+
+function observation({ metadata, content }: Experience, address: string) {
+  const source = metadata.event ?? metadata.source
+  const ref = parseReference(source ?? '')
+  const origin = ref?.address === address ? `[${ref.first}]` : source
+  const timer = metadata.function === 'emit' && source === `@time/events/${content?.timestamp}`
+  const result = metadata.redacted ? '[redacted]' : timer ? '' : describe(content).slice(0, 1024)
+  return [metadata.function, origin, result].filter(Boolean).join(' ')
+}
 
 const Entry = memo(function Entry({ row, address, expanded, settings, link }: ReaderContext & {
   row: Experience; expanded: boolean
@@ -32,7 +47,9 @@ const Entry = memo(function Entry({ row, address, expanded, settings, link }: Re
           <MessageBubble row={message} settings={settings}/>
         </div>
       : <a className="compact" href={'/' + target} target="_blank" rel="noopener">
-          <span>{fn || type}</span> {describe(type === 'action' && !metadata.redacted ? content.args : text).slice(0, 1024)}
+          {type === 'action'
+            ? <><span>{fn || type}(</span>{metadata.redacted ? text : actionArgs(content)}<span>)</span></>
+            : <><span>observed:</span> {observation(row, address)}</>}
         </a>}
   </div>
 })
