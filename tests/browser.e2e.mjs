@@ -541,6 +541,15 @@ test('browser writes, paginates, protects history and receives live messages thr
     await expect(cm.locator('a.line-link').last()).toBeAttached()
     await expect(draft).toBeInViewport({ratio:1})
     await expect.poll(draftY).toBeGreaterThan(680)
+    async function checkLinkStyle(anchor) {
+      await page.mouse.move(0,0)
+      await expect(anchor).toHaveCSS('color','rgb(41, 105, 201)')
+      await expect(anchor).toHaveCSS('text-decoration-color','rgba(0, 0, 0, 0)')
+      await anchor.hover()
+      await expect(anchor).toHaveCSS('color','rgb(32, 88, 175)')
+      await expect(anchor).toHaveCSS('text-decoration-line','underline')
+      await expect(anchor).toHaveCSS('text-decoration-color','rgb(32, 88, 175)')
+    }
     async function openTab(anchor) {
       const pending = page.context().waitForEvent('page',{timeout:5000})
       await anchor.click()
@@ -702,6 +711,8 @@ test('browser writes, paginates, protects history and receives live messages thr
     const reply = cm.locator('.bubble-block.assistant').filter({hasText:'reply ^'})
     await expect(reply.locator('.message-text')).toHaveText('@π: reply ^')
     await expect(reply.locator('.message-text a:not(.message-author)')).toHaveAttribute('title',range(arrival,arrival+1))
+    await checkLinkStyle(bare.locator('a.line-link'))
+    await checkLinkStyle(reply.locator('.message-text a:not(.message-author)'))
     const referenceTab = await openTab(bare.locator('a.line-link'))
     await expect(referenceTab.locator('.reader')).toContainText('arrived during send')
     await expect(referenceTab.locator('.outgoing')).toHaveText('@π ^')
@@ -1342,7 +1353,7 @@ test('browser writes, paginates, protects history and receives live messages thr
       '[@builder](/@koopuluri/@π/@builder), [@base](/@koopuluri/@π/@base), [invalid](//example.org), [other](/api/config), ' +
       '[your profile](/@koopuluri), [my profile](/@koopuluri/@π), [my attention](/@koopuluri/@π/attention), ' +
       '[your stream](/@koopuluri/stream), [launch notes](/@koopuluri/stream[18495-18518]), ' +
-      '[sample](/@koopuluri/stream[0-1]), [pointer](/@koopuluri/@π/pointers/notes), [invalid resource](/@koopuluri/api/config)'},reactToResult:false})
+      '[sample](/@koopuluri/stream[0-1]), [pointer](/@koopuluri/@π/pointers/notes), [invalid resource](/@koopuluri/api/config), [website](https://example.org/)'},reactToResult:false})
     const linkedReply = cm.locator('.bubble-block.assistant').filter({hasText:'@builder, @base, invalid, other'}).last()
     const builderLink = linkedReply.getByRole('link',{name:'@builder',exact:true})
     await expect(builderLink).toHaveAttribute('href','/@koopuluri/@π/@builder')
@@ -1356,7 +1367,12 @@ test('browser writes, paginates, protects history and receives live messages thr
     for (const [name,path] of Object.entries(localLinks)) {
       await expect(replyLink(name)).toHaveAttribute('href','/'+path)
     }
-    await expect(linkedReply.locator('a[href]')).toHaveCount(3+Object.keys(localLinks).length)
+    await expect(replyLink('website')).toHaveAttribute('href','https://example.org/')
+    await expect(linkedReply.locator('a[href]')).toHaveCount(4+Object.keys(localLinks).length)
+    const thoughtLink = cm.locator('.thought a.line-link').last()
+    for (const anchor of [thoughtLink, builderLink, replyLink('launch notes'), replyLink('website')]) {
+      await checkLinkStyle(anchor)
+    }
     for (const name of ['my attention','sample','your stream']) {
       await Promise.all([page.waitForEvent('domcontentloaded'),replyLink(name).click()])
       await checkAddress(page,localLinks[name])

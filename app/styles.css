@@ -59,8 +59,6 @@ main { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); gri
 .message-text code:not(pre > code) { font: 400 13px/1.5 var(--stream-mono); border-radius: 5px; padding: .1em .35em; background: #e6e5e5; }
 .message-text pre.action-json { background: rgb(0 0 0 / 2%); }
 .message-text hr { margin: 3.5rem 0; border: 0; border-top: 1px solid #cfced0; }
-.assistant .message-text a { color: #35579f; }
-.assistant .message-text a:is(:where([data-pointer]) :hover,:focus-visible) { color: #24447f; }
 .message-text table { display: block; overflow-x: auto; border-collapse: collapse; }
 .message-text :is(th,td) { border: 1px solid var(--line); padding: 3px 8px; text-align: left; }
 a[href] { color: #2969c9; cursor: pointer; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: .15em; transition: color 140ms ease, text-decoration-color 140ms ease; }

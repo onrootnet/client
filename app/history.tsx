@@ -88,7 +88,7 @@ export function MessageBubble({ row, settings, ...attrs }: { row: Line; settings
 export function followLink(event: MouseEvent, open: (target: string) => void) {
   const link = (event.target as Element).closest('a[href]')
   if (!link) return false
-  if (!link.matches('.recipient-tag, .message-author, [download]')) {
+  if (!link.matches('[href^="/@"], [download]')) {
     event.preventDefault()
     if (window.getSelection()?.isCollapsed) open(link.getAttribute('href')!)
   }
